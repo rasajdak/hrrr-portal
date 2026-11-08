@@ -430,7 +430,6 @@ FIELDS = {
     "snow10": dict(group="Snow & ice", label="Total snowfall at 10:1 since run start", unit="in",
         product="sfc", search=":WEASD:surface:" + TOTAL, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
-        crisp=True, rev="+crisp",
         per=dict(nam=dict(search=":WEASD:surface:" + BUCKET, accum=True),
                  gfs=dict(GFS_SNOW, accum=True))),
     "snow_step": dict(group="Snow & ice", label="{step}-hr snowfall at 10:1", unit="in",
@@ -1710,7 +1709,7 @@ CITIES = [
 MAP_W, MAP_H, MAP_DPI = 2400, 1500, 150
 # The look of the sheet. Bump when it changes; every static map is then redrawn
 # (overlay PNGs for the live map are keyed without it and stay).
-MAP_REV = "s4"
+MAP_REV = "s5"
 WATER, LAND, INK = "#c9d8e4", "#efece5", "#2a2f36"
 
 # Named on regional maps, where a lake is half the picture.
@@ -2176,7 +2175,8 @@ def _draw_map(f, data, lat, lon, out_path, model, run_dt, fxx, region, shape="wi
     # to reach the frame, where a parallel curves away from its edge
     sl = (slice(max(rows[0] - 1, 0), rows[-1] + 2), slice(max(cols[0] - 1, 0), cols[-1] + 2))
     gx, gy, vals = gx[sl], gy[sl], np.asarray(data[sl], dtype="float32")
-    stride = max(1, int(math.ceil(max(vals.shape) / 1100.0)))
+    # thin the grid only when it has more cells than the sheet has pixels across
+    stride = max(1, int(math.ceil(max(vals.shape) / float(sheet["w"]))))
 
     cmap, norm = _cmap_norm(f)
     paper = "#0f1723" if dark else "white"
@@ -2206,12 +2206,14 @@ def _draw_map(f, data, lat, lon, out_path, model, run_dt, fxx, region, shape="wi
     except Exception:
         shade = None
     sx, sy, sv = gx[::stride, ::stride], gy[::stride, ::stride], vals[::stride, ::stride]
-    # Smoothing is sized in pixels of the finished sheet, not in grid cells, so a
-    # county-scale map and a national one come out equally soft: a Gaussian of
-    # about 9 px, and never less than 1.5 cells. The printed city values and
-    # the maximum stay raw.
+    # Smoothing is sized in pixels of the finished sheet, not in grid cells: a
+    # Gaussian of about 3 px, which takes the speckle off a fine grid and leaves
+    # a coarse one (ECMWF, GFS) close to raw, so peaks sit where the model has
+    # them. Banded fields are still resampled finer and contoured, so no grid
+    # shows. The loop smooths on its own terms (loop.py) and is not affected.
+    # The printed city values and the maximum stay raw.
     px_per_cell = sheet["w"] * (gx.max() - gx.min()) / (x1 - x0) / max(sv.shape[1], 1)
-    sigma = max(1.5, 9.0 / max(px_per_cell, 0.1))
+    sigma = 3.0 / max(px_per_cell, 0.1)
     passes = int(min(14, round(1.5 * sigma * sigma)))
     arrival = f.get("arrival")
     if arrival:
@@ -2255,19 +2257,13 @@ def _draw_map(f, data, lat, lon, out_path, model, run_dt, fxx, region, shape="wi
         # first, then smoothed once more, so a band edge is a curve rather than
         # a run of straight facets one cell long.
         levels, colors, extend = bands
-        if f.get("crisp"):
-            # Static snowfall: a light smooth and a finer resample, so the peaks
-            # stay where the model has them. The loop does not come through here.
-            k = int(min(8, max(1, round(1400.0 / max(sv.shape)))))
-            sm = _upsample(_smooth(sv, 1), k)
-        else:
-            k = int(min(5, max(1, round(900.0 / max(sv.shape)))))
-            sm = _smooth(_upsample(_smooth(sv, passes), k), 2 if k > 1 else 0)
+        k = int(min(8, max(1, round(1400.0 / max(sv.shape)))))
+        sm = _smooth(_upsample(_smooth(sv, passes), k), 1 if k > 1 else 0)
         ax.contourf(_upsample(sx, k), _upsample(sy, k), np.ma.masked_invalid(sm),
                     levels=levels, colors=colors, extend=extend, antialiased=False, zorder=2)
     else:
         if not f.get("cats"):
-            sv = _smooth(sv, max(1, passes // 2))
+            sv = _smooth(sv, passes // 2)
         if f.get("cmap") == "_cloud":
             # Clouds sit over the hillshade, not under it, and cast a soft grey
             # shadow down and to the right so white reads against the pale land.
