@@ -430,6 +430,7 @@ FIELDS = {
     "snow10": dict(group="Snow & ice", label="Total snowfall at 10:1 since run start", unit="in",
         product="sfc", search=":WEASD:surface:" + TOTAL, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
+        crisp=True, rev="+crisp",
         per=dict(nam=dict(search=":WEASD:surface:" + BUCKET, accum=True),
                  gfs=dict(GFS_SNOW, accum=True))),
     "snow_step": dict(group="Snow & ice", label="{step}-hr snowfall at 10:1", unit="in",
@@ -2254,8 +2255,14 @@ def _draw_map(f, data, lat, lon, out_path, model, run_dt, fxx, region, shape="wi
         # first, then smoothed once more, so a band edge is a curve rather than
         # a run of straight facets one cell long.
         levels, colors, extend = bands
-        k = int(min(5, max(1, round(900.0 / max(sv.shape)))))
-        sm = _smooth(_upsample(_smooth(sv, passes), k), 2 if k > 1 else 0)
+        if f.get("crisp"):
+            # Static snowfall: a light smooth and a finer resample, so the peaks
+            # stay where the model has them. The loop does not come through here.
+            k = int(min(8, max(1, round(1400.0 / max(sv.shape)))))
+            sm = _upsample(_smooth(sv, 1), k)
+        else:
+            k = int(min(5, max(1, round(900.0 / max(sv.shape)))))
+            sm = _smooth(_upsample(_smooth(sv, passes), k), 2 if k > 1 else 0)
         ax.contourf(_upsample(sx, k), _upsample(sy, k), np.ma.masked_invalid(sm),
                     levels=levels, colors=colors, extend=extend, antialiased=False, zorder=2)
     else:
