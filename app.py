@@ -507,7 +507,9 @@ def share():
             "How the Ryan Sajdak blend is made: the ECMWF IFS and NOAA GFS forecasts for the same run "
             "and hour are each cut to this region, put on one 0.25 degree grid by bilinear "
             "interpolation, then averaged. ECMWF's share is 50% at hour 0, rising in a straight line "
-            "to 70% at hour 240. GFS has the rest. Past hour 240, where ECMWF stops, the map is GFS "
+            "to 70% at hour 240. Snowfall leans harder on ECMWF, 85% through hour 168 easing to 65% "
+            "at hour 240, because ECMWF beat GFS for daily snowfall at Buffalo airport last winter "
+            "at every lead through day 6. GFS has the rest. Past hour 240, where ECMWF stops, the map is GFS "
             "alone. Where one model has no value, the other carries the point at its full weight. "
             "Totals and changes are taken from each model's own files before blending, so no model's "
             "precipitation is mixed into another's.")

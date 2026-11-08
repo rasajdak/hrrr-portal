@@ -1264,7 +1264,7 @@ def _blend(field_key, run_dt, fxx):
     if fxx <= step:
         out, TLAT, TLON = _blend_raw(field_key, run_dt, fxx)
         return out, TLAT, TLON
-    path = os.path.join(CACHE_DIR, "blendrun_%s_%s_%03d.npy" % (
+    path = os.path.join(CACHE_DIR, "blendrun2_%s_%s_%03d.npy" % (   # 2: snow weights
         field_key, run_dt.strftime("%Y%m%d%H"), fxx))
     _GRID["blend"] = (TLAT.ravel(), TLON.ravel())
     if os.path.exists(path):
@@ -1295,7 +1295,7 @@ def _blend_raw(field_key, run_dt, fxx):
         members[m] = (np.asarray(data, dtype=float), lat, lon)
     tlat, tlon = blend_mod.target_grid(EXTENT)
     parts = {m: blend_mod.regrid(d, la, lo, tlat, tlon) for m, (d, la, lo) in members.items()}
-    out = blend_mod.combine(parts, fxx)
+    out = blend_mod.combine(parts, fxx, field_key)
     TLON, TLAT = np.meshgrid(tlon, tlat)
     _GRID["blend"] = (TLAT.ravel(), TLON.ravel())
     return out, TLAT, TLON
@@ -1888,7 +1888,7 @@ def map_path(model, field_key, run_dt, fxx, region, shape="wide"):
     # a field can carry its own `rev`, so a change to how one field is drawn
     # does not throw away every other map on disk
     # the blend's maps carry its credit line, so a change to that line re-draws them
-    blend_rev = "+s2" if model == "blend" else ""
+    blend_rev = "+s3" if model == "blend" else ""
     return _cache_path("map", MAP_REV, model, field_key + FIELDS[field_key].get("rev", "") + blend_rev,
                        _ymdh(run_dt),
                        "%03d" % fxx, region + SHAPES[shape]["key"] + ("" if shape == "wide" else "+t4"))

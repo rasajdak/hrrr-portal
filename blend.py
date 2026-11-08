@@ -8,8 +8,16 @@ share throughout, because it has the better record at medium and long range;
 GFS keeps its share and carries the rest of the run out to 16 days, once
 ECMWF stops at 10.
 
-The weights are a judgment, not a fitted result: 50 % ECMWF at hour 0 rising
-to 70 % at hour 240, the rest GFS. Change `ECMWF_W0` / `ECMWF_W240` to tune.
+Most fields: 50 % ECMWF at hour 0 rising to 70 % at hour 240, the rest GFS.
+That is a judgment, not a fitted result. Change `ECMWF_W0` / `ECMWF_W240`.
+
+Snowfall (SNOW_FIELDS) is fitted. Scored against daily snowfall at Buffalo
+airport, Dec 2025 - Apr 2026, every second 00Z run, 24 h windows at days
+0, 2, 4, 6 and 8: ECMWF had the lower error and higher correlation than GFS
+at every lead through day 6 (also after scaling both to the observed total),
+and a 55-75 % ECMWF mix scored best only at day 8. So snow uses 85 % ECMWF
+through hour 168, easing to 65 % at hour 240. Not 100 %: one station, one
+winter, five days of 2 in or more, so GFS keeps a share as a hedge.
 
 Pure numpy on purpose: this module does not import cfgrib or cartopy, so it
 can be tested on its own.
@@ -22,10 +30,20 @@ ECMWF_W0 = 0.50           # ECMWF's share of the blend at forecast hour 0
 ECMWF_W240 = 0.70         # ECMWF's share at hour 240 (and GFS-only past it)
 
 
-def ecmwf_weight(fxx):
+SNOW_FIELDS = ("snow10", "snow_step", "kuchera")
+SNOW_W = 0.85             # snowfall: ECMWF's share through SNOW_HOLD
+SNOW_HOLD = 168
+SNOW_W240 = 0.65          # snowfall: ECMWF's share at hour 240
+
+
+def ecmwf_weight(fxx, field=None):
     """ECMWF's share of the blend at forecast hour `fxx` (0 past its last hour)."""
     if fxx > ECMWF_MAX:
         return 0.0
+    if field in SNOW_FIELDS:
+        if fxx <= SNOW_HOLD:
+            return SNOW_W
+        return SNOW_W + (SNOW_W240 - SNOW_W) * (fxx - SNOW_HOLD) / (ECMWF_MAX - SNOW_HOLD)
     return ECMWF_W0 + (ECMWF_W240 - ECMWF_W0) * fxx / ECMWF_MAX
 
 
@@ -70,13 +88,13 @@ def regrid(values, lat2d, lon2d, tlat, tlon):
             + v[I + 1, J] * ti * (1 - tj) + v[I + 1, J + 1] * ti * tj)
 
 
-def combine(parts, fxx):
+def combine(parts, fxx, field=None):
     """
     Weighted average of regridded members, {"ecmwf": array, "gfs": array}, at
-    forecast hour `fxx`. Where one member is missing (NaN) the other carries
-    the point alone, at its full weight. A point missing in every member is NaN.
+    forecast hour `fxx` for `field`. Where one member is missing (NaN) the other
+    carries the point alone, at its full weight. A point missing in every member is NaN.
     """
-    e = ecmwf_weight(fxx)
+    e = ecmwf_weight(fxx, field)
     weights = {"ecmwf": e, "gfs": 1.0 - e}
     num = den = 0.0
     for name, arr in parts.items():
