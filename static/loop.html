@@ -448,7 +448,7 @@
   }
 
   // ---- playback ----
-  var SECONDS={hrrr:12, nam:15, gfs:60, ecmwf:15, hrdps:15};       // one pass at normal speed (gfs: 384 h in 60 s, a bit quicker than the old 72 h pace)
+  var SECONDS={hrrr:12, gfs:60, ecmwf:15, hrdps:15};       // one pass at normal speed (gfs: 384 h in 60 s, a bit quicker than the old 72 h pace)
   // Frames can be unevenly spaced (GFS is hourly, then 3-hourly), so the head
   // moves through time, not through frame numbers: one pace in hours a second.
   function timeAt(h){                                     // frame position -> minutes

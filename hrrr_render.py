@@ -2,7 +2,7 @@
 hrrr_render.py — pull one model field from raw GRIB2 and render it, either as a
 Web-Mercator PNG overlay for the Leaflet map or as a finished static map.
 
-Models      : HRRR (3 km), NAM CONUS nest (3 km), RAP (13 km), GFS (0.25 deg),
+Models      : HRRR (3 km), RAP (13 km), GFS (0.25 deg),
               all from NOAA's public AWS buckets (no credentials).
 Subsetting  : the GRIB .idx sidecar lists every message and its byte offset, so
               one HTTP Range request pulls only the field asked for, about 1 MB
@@ -140,10 +140,6 @@ MODELS = {
         cycle=1, max_fxx=18, step=1, probe=0, back=8, stride=2, long=((0, 6, 12, 18), 48),
         url="https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{ymd}/conus/"
             "hrrr.t{hh}z.wrf{product}f{fxx:02d}.grib2"),
-    "nam": dict(label="NAM 3 km", name="NAM 3 km", desc="NAM CONUS nest · 3 km · every 6 h, out 60 h",
-        cycle=6, max_fxx=60, step=3, probe=60, back=5, stride=2,
-        url="https://noaa-nam-pds.s3.amazonaws.com/nam.{ymd}/"
-            "nam.t{hh}z.conusnest.hiresf{fxx:02d}.tm00.grib2"),
     "rap": dict(label="RAP", name="RAP 13 km", desc="Rapid Refresh · 13 km · hourly, out 21 h",
         cycle=1, max_fxx=21, step=1, probe=21, back=8, stride=1,
         url="https://noaa-rap-pds.s3.amazonaws.com/rap.{ymd}/"
@@ -178,7 +174,7 @@ MODELS = {
         desc="ECMWF + GFS blend · 0.25° · long range, out 16 days",
         cycle=12, max_fxx=384, step=6, probe=240, back=4, stride=1, url="", blend=("ecmwf", "gfs")),
 }
-ALL = ("hrrr", "nam", "rap", "gfs")
+ALL = ("hrrr", "rap", "gfs")
 
 
 def run_max(model, run_dt=None):
@@ -202,7 +198,7 @@ def long_run(model, run_dt):
     while r.hour not in hours:
         r -= timedelta(hours=1)
     return r
-MESO = ("hrrr", "nam", "rap")
+MESO = ("hrrr", "rap")
 
 
 # ---------------------------------------------------------------- colormaps --
@@ -324,7 +320,7 @@ FIELDS = {
     "refd1": dict(group="Radar & storms", label="Reflectivity (1 km AGL)", unit="dBZ",
         product="sfc", search=":REFD:1000 m above ground:", conv=None, cmap="_nws", vmin=5, vmax=75),
     "maxref": dict(group="Radar & storms", label="Max 1 km reflectivity, past {step} h", unit="dBZ",
-        models=("hrrr", "nam"), product="sfc", search=":MAXREF:1000 m above ground:", conv=None,
+        models=("hrrr",), product="sfc", search=":MAXREF:1000 m above ground:", conv=None,
         cmap="_nws", vmin=5, vmax=75, min_fxx=1),
     "retop": dict(group="Radar & storms", label="Echo top height", unit="kft",
         models=MESO, product="sfc", search=":RETOP:", conv=M2KFT, cmap="plasma",
@@ -333,19 +329,19 @@ FIELDS = {
         models=("hrrr",), product="sfc", search=":VIL:", conv=None, cmap="turbo",
         vmin=1, vmax=70, mask_under=True),
     "uphl25": dict(group="Radar & storms", label="2–5 km updraft helicity (max)", unit="m²/s²",
-        models=("hrrr", "nam"), product="sfc", search=":MXUPHL:5000-2000 m above ground:", conv=None,
+        models=("hrrr",), product="sfc", search=":MXUPHL:5000-2000 m above ground:", conv=None,
         cmap="hot_r", vmin=10, vmax=150, mask_under=True, min_fxx=1),
     "uphl03": dict(group="Radar & storms", label="0–3 km updraft helicity (max)", unit="m²/s²",
-        models=("hrrr", "nam"), product="sfc", search=":MXUPHL:3000-0 m above ground:", conv=None,
+        models=("hrrr",), product="sfc", search=":MXUPHL:3000-0 m above ground:", conv=None,
         cmap="hot_r", vmin=10, vmax=120, mask_under=True, min_fxx=1),
     "uphl02": dict(group="Radar & storms", label="0–2 km updraft helicity (max)", unit="m²/s²",
         models=("hrrr",), product="sfc", search=":MXUPHL:2000-0 m above ground:", conv=None,
         cmap="hot_r", vmin=5, vmax=80, mask_under=True, min_fxx=1),
     "maxuvv": dict(group="Radar & storms", label="Max updraft speed", unit="m/s",
-        models=("hrrr", "nam"), product="sfc", search=":MAXUVV:", conv=None, cmap="YlOrRd",
+        models=("hrrr",), product="sfc", search=":MAXUVV:", conv=None, cmap="YlOrRd",
         vmin=2, vmax=40, mask_under=True, min_fxx=1),
     "maxdvv": dict(group="Radar & storms", label="Max downdraft speed", unit="m/s",
-        models=("hrrr", "nam"), product="sfc", search=":MAXDVV:", conv=lambda a: -a, cmap="PuBu",
+        models=("hrrr",), product="sfc", search=":MAXDVV:", conv=lambda a: -a, cmap="PuBu",
         vmin=2, vmax=25, mask_under=True, min_fxx=1),
     "hail": dict(group="Radar & storms", label="Max hail size", unit="in",
         models=("hrrr",), product="sfc", search=":HAIL:entire atmosphere:", conv=M2IN, cmap="RdPu",
@@ -395,12 +391,12 @@ FIELDS = {
         product="sfc", search=":RH:2 m above ground:", conv=None, cmap="YlGnBu", vmin=0, vmax=100),
     "wind10m": dict(group="Surface weather", label="10 m wind speed", unit="mph",
         product="sfc", search=":WIND:10 m above ground:", conv=MS2MPH, cmap="viridis", vmin=0, vmax=70,
-        per=dict(nam=UV10, rap=UV10, gfs=UV10)),
+        per=dict(rap=UV10, gfs=UV10)),
     "gust": dict(group="Surface weather", label="Surface wind gust", unit="mph",
         product="sfc", search=":GUST:surface:", conv=MS2MPH, cmap="plasma", vmin=0, vmax=90),
     "mslp": dict(group="Surface weather", label="Mean sea-level pressure", unit="hPa",
         product="sfc", search=":MSLMA:", conv=lambda a: a / 100.0, cmap="Spectral_r", vmin=980, vmax=1040,
-        per=dict(nam=dict(search=":PRMSL:"), gfs=dict(search=":PRMSL:"))),
+        per=dict(gfs=dict(search=":PRMSL:"))),
     "vis": dict(group="Surface weather", label="Surface visibility", unit="mi",
         product="sfc", search=":VIS:surface:", conv=lambda a: a * 0.000621371, cmap="cividis", vmin=0, vmax=10),
 
@@ -411,8 +407,7 @@ FIELDS = {
     "apcp_tot": dict(group="Precipitation", label="Total precipitation since run start", unit="in",
         product="sfc", search=":APCP:surface:" + TOTAL,
         conv=MM2IN, levels=QPF_LEVELS, colors=QPF_COLORS, vmin=0.01, vmax=8,
-        mask_under=True, min_fxx=1,
-        per=dict(nam=dict(search=":APCP:surface:" + BUCKET, accum=True))),
+        mask_under=True, min_fxx=1),
     # when the first measurable precipitation falls, in hours after the run
     # began (see _arrival). Its bands depend on the model and how far out the
     # window runs, so the scale here is only the default: _field sets the real one.
@@ -430,8 +425,7 @@ FIELDS = {
     "snow10": dict(group="Snow & ice", label="Total snowfall at 10:1 since run start", unit="in",
         product="sfc", search=":WEASD:surface:" + TOTAL, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
-        per=dict(nam=dict(search=":WEASD:surface:" + BUCKET, accum=True),
-                 gfs=dict(GFS_SNOW, accum=True))),
+        per=dict(gfs=dict(GFS_SNOW, accum=True))),
     "snow_step": dict(group="Snow & ice", label="{step}-hr snowfall at 10:1", unit="in",
         product="sfc", search=":WEASD:surface:" + BUCKET, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
@@ -456,7 +450,7 @@ FIELDS = {
         models=("hrrr", "rap"), product="sfc", search=":FRZR:surface:" + TOTAL, conv=MM2IN,
         levels=ICE_LEVELS, colors=ICE_COLORS, vmin=0.01, vmax=1, mask_under=True, min_fxx=1),
     "cpofp": dict(group="Snow & ice", label="Share of precipitation frozen", unit="%",
-        models=("hrrr", "nam", "gfs"), product="sfc", search=":CPOFP:surface:", conv=None,
+        models=("hrrr", "gfs"), product="sfc", search=":CPOFP:surface:", conv=None,
         cmap="cool_r", vmin=1, vmax=100, mask_under=True),
     "snod": dict(group="Snow & ice", label="Snow depth on the ground", unit="in",
         product="sfc", search=":SNOD:surface:", conv=M2IN,
@@ -465,12 +459,12 @@ FIELDS = {
         product="sfc", search=":WEASD:surface:" + INST, conv=MM2IN, cmap="PuBu",
         vmin=0.05, vmax=10, mask_under=True),
     "snowc": dict(group="Snow & ice", label="Snow cover", unit="%",
-        models=("hrrr", "nam"), product="sfc", search=":SNOWC:surface:", conv=None, cmap="Blues",
+        models=("hrrr",), product="sfc", search=":SNOWC:surface:", conv=None, cmap="Blues",
         vmin=5, vmax=100, mask_under=True),
     # not a model field: worked out from the lake, the air over it and the wind
     # (see _lake_effect). RAP's file has no land mask, so it sits this one out.
     "lake_effect": dict(group="Snow & ice", label="Lake effect potential", unit="of 100",
-        models=("hrrr", "nam", "gfs", "ecmwf"), product="sfc", lake=True, search=":TMP:surface:",
+        models=("hrrr", "gfs", "ecmwf"), product="sfc", lake=True, search=":TMP:surface:",
         conv=None, typed=LAKE_TYPED, vmin=15, vmax=100, mask_under=True, rev="t1"),
     "frzlvl": dict(group="Snow & ice", label="Freezing level height", unit="kft",
         models=("hrrr",), product="sfc", search=":HGT:0C isotherm:", conv=M2KFT, cmap="Spectral",
@@ -479,12 +473,12 @@ FIELDS = {
     # ---- clouds & radiation --------------------------------------------
     "tcdc": dict(group="Clouds & radiation", label="Total cloud cover", unit="%",
         product="sfc", search=":TCDC:entire atmosphere:" + INST, conv=None, cmap="_cloud", vmin=0, vmax=100,
-        rev="c1", per=dict(nam=dict(search=":TCDC:entire atmosphere"))),
+        rev="c1"),
     "ceil": dict(group="Clouds & radiation", label="Cloud ceiling height", unit="kft",
         product="sfc", search=":HGT:cloud ceiling:", conv=M2KFT, cmap="cividis",
         vmin=0, vmax=12),
     "dswrf": dict(group="Clouds & radiation", label="Downward shortwave", unit="W/m²",
-        models=("hrrr", "nam"), product="sfc", search=":DSWRF:surface:" + INST, conv=None,
+        models=("hrrr",), product="sfc", search=":DSWRF:surface:" + INST, conv=None,
         cmap="inferno", vmin=0, vmax=1000),
     "hpbl": dict(group="Clouds & radiation", label="Boundary-layer height", unit="m",
         product="sfc", search=":HPBL:surface:", conv=None, cmap="viridis", vmin=0, vmax=3000),
@@ -751,7 +745,7 @@ def _idx(url):
         if len(parts) == 3 and parts[1].isdigit():
             raw.append((int(parts[1]), line))
     starts = sorted({st for st, _ in raw})
-    # NAM and RAP pack U and V into one message (lines n.1 and n.2 share a
+    # RAP packs U and V into one message (lines n.1 and n.2 share a
     # start byte), so the end is the next start that lies further on.
     nxt = {st: (starts[i + 1] - 1 if i + 1 < len(starts) else None) for i, st in enumerate(starts)}
     return [(st, nxt[st], line) for st, line in raw]
@@ -862,9 +856,8 @@ def _one(model, url, search):
 
 def _accumulate(f, model, run_dt, fxx):
     """
-    A run total for a model that only posts per-frame buckets: NAM resets its
-    accumulations every 3 hours, and GFS has no snowfall field at all, so its
-    snow is each 6-hour precipitation bucket times the share of that window it
+    A run total for a model that only posts per-frame buckets. GFS has no
+    snowfall field at all, so its snow is each 6-hour precipitation bucket times the share of that window it
     was snowing. Every frame's running total is kept on disk, so stepping
     through a loop costs one frame of downloads, not the whole sum again.
     """
@@ -1087,7 +1080,7 @@ def _lake_effect(model, run_dt, fxx):
     url = _grib_url(model, "sfc", run_dt, fxx)
     want = LAKE_ECMWF if model == "ecmwf" else LAKE_NCEP
     spans = {k: _locate(url, pat) for k, pat in want.items()}
-    uniq = sorted(set(spans.values()), key=lambda r: r[0])     # NAM: U and V share a message
+    uniq = sorted(set(spans.values()), key=lambda r: r[0])     # RAP: U and V share a message
     with ThreadPoolExecutor(6) as ex:
         raws = dict(zip(uniq, ex.map(lambda r: _http(url, rng=r), uniq)))
     got, lat, lon = {}, None, None
@@ -1099,7 +1092,7 @@ def _lake_effect(model, run_dt, fxx):
     score = lake_effect.index(
         lat, lon, got["tsfc"], got["land"], got.get("ice"), got["t850"], got["t700"],
         {lv: (got["u%d" % lv], got["v%d" % lv]) for lv in (925, 850, 700)},
-        grid_relative=model in ("hrrr", "nam"))
+        grid_relative=model == "hrrr")
     t925 = got["t925"] - 273.15
     group = np.where(t925 <= -2.5, 2.0, np.where(t925 <= 0.5, 1.0, 0.0))
     return (group * 100.0 + np.clip(score, 0, 99)).astype("float32"), lat, lon

@@ -61,7 +61,6 @@ def _tag(region):
 # the others are blended across their own, longer steps.
 LOOPS = {
     "hrrr":  dict(step=15,  to=18 * 60,  label="HRRR, next 18 hours"),
-    "nam":   dict(step=60,  to=60 * 60,  label="NAM 3 km, next 60 hours"),
     # GFS: hourly files to 120 h, then only every 3 h to 384 h (late=(from, step))
     "gfs":   dict(step=60,  to=384 * 60, late=(120 * 60, 180), label="GFS, next 16 days"),
     "ecmwf": dict(step=180, to=120 * 60, label="ECMWF, next 5 days"),
@@ -225,7 +224,7 @@ def _index(model, region, lat, lon):
     Where each pixel of the frame falls on the model's grid, as fractional row
     and column, so a field becomes a picture with one bilinear lookup. Worked
     out once per model and region: the grid is regular in its own projection
-    (Lambert for HRRR and NAM, plain latitude and longitude for GFS and ECMWF,
+    (Lambert for HRRR, plain latitude and longitude for GFS and ECMWF,
     latitude and longitude about a moved pole for the HRDPS), so its spacing is
     measured from the grid itself, not assumed.
     """

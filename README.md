@@ -5,7 +5,7 @@ selectable, animatable layers on a live map, and as finished static maps made to
 be saved and posted. It began as an HRRR viewer and still lives in a repo named
 for it.
 
-- **Models:** HRRR (3 km, hourly, 18 h), NAM CONUS nest (3 km, every 6 h, 60 h),
+- **Models:** HRRR (3 km, hourly, 18 h),
   RAP (13 km, hourly, 21 h), GFS (0.25 degree, every 6 h, 16 days) from NOAA's
   public AWS buckets, and ECMWF IFS (0.25 degree, 00Z and 12Z, 10 days) from the
   open-data mirror on Google Cloud (the AWS one throttles with 503s). HRDPS
@@ -64,16 +64,14 @@ next deploy:
 - **Smoke (HRRR-Smoke)** — near-surface smoke · vertically-integrated smoke
 - **Upper air (pressure levels)** — 500 mb height · 850/500 mb temp · 700 mb RH · 700 mb vertical velocity · 250 mb (jet) & 850 mb wind speed
 
-Not every model carries every field: NAM has 46, RAP 42, GFS 36, ECMWF 23 (its
+Not every model carries every field: RAP has 42, GFS 36, ECMWF 23 (its
 names and index format differ, so they sit in their own `ECMWF` table). A field's
-`models` says who has it and `per` holds the per-model differences (NAM and GFS
-call sea-level pressure `PRMSL`, and so on). Add more by extending `FIELDS` in
+`models` says who has it and `per` holds the per-model differences (GFS
+calls sea-level pressure `PRMSL`, and so on). Add more by extending `FIELDS` in
 `hrrr_render.py`.
 
-Two things the files do not hand over directly:
+One thing the files do not hand over directly:
 
-- **NAM run totals.** NAM resets its accumulations every 3 hours, so a storm
-  total is the sum of the buckets (`accum`).
 - **GFS snowfall.** GFS posts no snowfall field. Its snow is each 6-hour
   precipitation bucket times the share of that window it was snowing (`CSNOW`
   average), at 10:1, summed. Running totals are kept per frame in `cache/acc_*`
@@ -180,7 +178,7 @@ the echo strength where rain, mix and snow own the spot. A WebGL shader blends
 two neighbouring times and colours the result, sixty times a second, and the
 whole stage is a 1920 x 1080 canvas that the Save as video button records to
 MP4. HRRR runs on its 15-minute sub-hourly fields (73 frames over 18 hours);
-NAM and GFS are hourly, ECMWF 3-hourly. Between times the weather is carried
+GFS is hourly, ECMWF 3-hourly. Between times the weather is carried
 along a flow field worked out per pair of frames (`/api/loop/flow`), not faded.
 Any region can be asked for as `name@tall`, an upright 1080 x 1920 framing for
 reels: the map fills the frame and the title, clock and legend sit in the band
