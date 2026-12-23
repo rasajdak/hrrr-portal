@@ -51,7 +51,7 @@ import loop
 #   arrive : the hours an arrival-time map is drawn out to
 #   lake   : the lake effect score, drawn only for the regions that have lakes
 #            (None for a model the score cannot be worked out for)
-#   long   : for HRRR, the newest of its 48-hour runs (00, 06, 12, 18Z) past
+#   long   : for HRRR and RRFS, the newest of their long runs (00, 06, 12, 18Z) past
 #            hour 18: totals at `at`, moving fields every `every` hours, the
 #            arrival map at `arrive`. Drawn while newer, shorter runs land.
 # Anything not listed still draws on request.
@@ -68,6 +68,8 @@ LEAN = dict(
     plan={
         "hrrr":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=3, to=18, arrive=[18], lake=3,
                       long=dict(at=[24, 36, 48], every=6, arrive=[48], lake=6)),
+        "rrfs":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=3, to=18, arrive=[18], lake=6,
+                      long=dict(at=[24, 48, 60, 84], every=6, arrive=[36, 60], lake=6)),
         "gfs":   dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=120, arrive=[72, 120], lake=12),
         "ecmwf": dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=120, arrive=[72, 120], lake=12),
     })
@@ -81,6 +83,8 @@ WIDE = dict(
     plan={
         "hrrr":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=1, to=18, arrive=[18], lake=1,
                       long=dict(at=[24, 30, 36, 42, 48], every=1, arrive=[36, 48], lake=3)),
+        "rrfs":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=3, to=18, arrive=[18], lake=3,
+                      long=dict(at=[24, 36, 48, 60, 72, 84], every=3, arrive=[36, 60, 84], lake=3)),
         "gfs":   dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=384, arrive=[72, 120], lake=6),
         "ecmwf": dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=240, arrive=[72, 120], lake=6),
         # RAP has no land mask, so no lake effect score; it runs every hour, so

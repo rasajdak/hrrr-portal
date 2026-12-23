@@ -61,6 +61,8 @@ def _tag(region):
 # the others are blended across their own, longer steps.
 LOOPS = {
     "hrrr":  dict(step=15,  to=18 * 60,  label="HRRR, next 18 hours"),
+    # RRFS: only its 00, 06, 12 and 18Z runs reach 60 hours (cycle: hours between them)
+    "rrfs":  dict(step=60,  to=60 * 60,  cycle=6, label="RRFS 3 km, next 60 hours"),
     # GFS: hourly files to 120 h, then only every 3 h to 384 h (late=(from, step))
     "gfs":   dict(step=60,  to=384 * 60, late=(120 * 60, 180), label="GFS, next 16 days"),
     "ecmwf": dict(step=180, to=120 * 60, label="ECMWF, next 5 days"),
@@ -128,6 +130,15 @@ def latest_run(model):
     sub-hourly file is there too.
     """
     run = hr.latest_available_run(model)
+    if LOOPS[model].get("cycle"):
+        # the loop outruns the model's ordinary runs: the newest long one that
+        # has posted the loop's last hour
+        r, end = hr.long_run(model, run), LOOPS[model]["to"] // 60
+        for _ in range(3):
+            if hr._exists(hr._index_url(hr._grib_url(model, "sfc", r, end))):
+                break
+            r -= timedelta(hours=LOOPS[model]["cycle"])
+        return r
     if model != "hrrr":
         return run
     for back in range(0, 5):
@@ -224,7 +235,7 @@ def _index(model, region, lat, lon):
     Where each pixel of the frame falls on the model's grid, as fractional row
     and column, so a field becomes a picture with one bilinear lookup. Worked
     out once per model and region: the grid is regular in its own projection
-    (Lambert for HRRR, plain latitude and longitude for GFS and ECMWF,
+    (Lambert for HRRR and RRFS, plain latitude and longitude for GFS and ECMWF,
     latitude and longitude about a moved pole for the HRDPS), so its spacing is
     measured from the grid itself, not assumed.
     """
@@ -569,7 +580,7 @@ def recent_runs(model, region, have, count=None, kind="radar"):
     first, each with how many of its frames are drawn for this region: what the
     page's run picker lists.
     """
-    cycle = hr.MODELS[model]["cycle"]
+    cycle = LOOPS[model].get("cycle") or hr.MODELS[model]["cycle"]
     count = count or {1: 10, 6: 5, 12: 4}.get(cycle, 5)
     latest, mins = latest_run(model), minutes(model, kind)
     out = []
@@ -602,6 +613,8 @@ def meta(model, region, run=None, kind="radar"):
     newest = latest_run(model)
     if run is None or run > newest:
         run = newest
+    if LOOPS[model].get("cycle"):
+        run = hr.long_run(model, run)       # a short run asked for: the long one before it
     stamp = run.strftime("%Y%m%d%H")
     mins = minutes(model, kind)
     have = {n for n in os.listdir(hr.CACHE_DIR) if n.startswith("loop_")}

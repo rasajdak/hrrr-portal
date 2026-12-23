@@ -5,7 +5,8 @@ selectable, animatable layers on a live map, and as finished static maps made to
 be saved and posted. It began as an HRRR viewer and still lives in a repo named
 for it.
 
-- **Models:** HRRR (3 km, hourly, 18 h),
+- **Models:** HRRR (3 km, hourly, 18 h), RRFS (3 km, every 3 h, 18 h; 84 h from
+  the 00, 06, 12 and 18Z runs; it replaced the NAM on 2026-11-03),
   RAP (13 km, hourly, 21 h), GFS (0.25 degree, every 6 h, 16 days) from NOAA's
   public AWS buckets, and ECMWF IFS (0.25 degree, 00Z and 12Z, 10 days) from the
   open-data mirror on Google Cloud (the AWS one throttles with 503s). HRDPS
@@ -64,13 +65,19 @@ next deploy:
 - **Smoke (HRRR-Smoke)** — near-surface smoke · vertically-integrated smoke
 - **Upper air (pressure levels)** — 500 mb height · 850/500 mb temp · 700 mb RH · 700 mb vertical velocity · 250 mb (jet) & 850 mb wind speed
 
-Not every model carries every field: RAP has 42, GFS 36, ECMWF 23 (its
+Not every model carries every field: RRFS has 56, RAP 42, GFS 36, ECMWF 23 (its
 names and index format differ, so they sit in their own `ECMWF` table). A field's
 `models` says who has it and `per` holds the per-model differences (GFS
 calls sea-level pressure `PRMSL`, and so on). Add more by extending `FIELDS` in
 `hrrr_render.py`.
 
-One thing the files do not hand over directly:
+Two things the files do not hand over directly:
+
+- **RRFS files.** RRFS is on HRRR's grid with nearly HRRR's names, in the
+  `noaa-rrfs-ops-pds` bucket. Surface fields are in `2dfld` files and pressure
+  levels in `prslev` (`products` in `MODELS`). It has no accumulated `WEASD`,
+  so 10:1 snow comes from `TSNOWP`. Its 15-minute `subh` files are not used
+  yet: its loop and arrival maps are hourly.
 
 - **GFS snowfall.** GFS posts no snowfall field. Its snow is each 6-hour
   precipitation bucket times the share of that window it was snowing (`CSNOW`

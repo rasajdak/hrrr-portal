@@ -2,7 +2,7 @@
 hrrr_render.py — pull one model field from raw GRIB2 and render it, either as a
 Web-Mercator PNG overlay for the Leaflet map or as a finished static map.
 
-Models      : HRRR (3 km), RAP (13 km), GFS (0.25 deg),
+Models      : HRRR (3 km), RRFS (3 km), RAP (13 km), GFS (0.25 deg),
               all from NOAA's public AWS buckets (no credentials).
 Subsetting  : the GRIB .idx sidecar lists every message and its byte offset, so
               one HTTP Range request pulls only the field asked for, about 1 MB
@@ -140,6 +140,17 @@ MODELS = {
         cycle=1, max_fxx=18, step=1, probe=0, back=8, stride=2, long=((0, 6, 12, 18), 48),
         url="https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{ymd}/conus/"
             "hrrr.t{hh}z.wrf{product}f{fxx:02d}.grib2"),
+    # The Rapid Refresh Forecast System, which replaced the NAM on 2026-11-03.
+    # On HRRR's own grid, with nearly HRRR's field names. Hourly files come
+    # every third cycle only: 18 hours from most, 84 from 00, 06, 12 and 18Z.
+    # Surface and pressure-level fields sit in two files (`products`), and a
+    # run's hour 18 lands a little under two hours after it starts.
+    "rrfs": dict(label="RRFS", name="RRFS 3 km",
+        desc="Rapid Refresh Forecast System · 3 km · every 3 h, out 18 h (84 h four times a day)",
+        cycle=3, max_fxx=18, step=1, probe=18, back=5, stride=2, long=((0, 6, 12, 18), 84),
+        products=dict(sfc="2dfld", prs="prslev"),
+        url="https://noaa-rrfs-ops-pds.s3.amazonaws.com/rrfs.{ymd}/{hh}/"
+            "rrfs.t{hh}z.{product}.3km.f{fxx:03d}.conus.grib2"),
     "rap": dict(label="RAP", name="RAP 13 km", desc="Rapid Refresh · 13 km · hourly, out 21 h",
         cycle=1, max_fxx=21, step=1, probe=21, back=8, stride=1,
         url="https://noaa-rap-pds.s3.amazonaws.com/rap.{ymd}/"
@@ -174,13 +185,13 @@ MODELS = {
         desc="ECMWF + GFS blend · 0.25° · long range, out 16 days",
         cycle=12, max_fxx=384, step=6, probe=240, back=4, stride=1, url="", blend=("ecmwf", "gfs")),
 }
-ALL = ("hrrr", "rap", "gfs")
+ALL = ("hrrr", "rrfs", "rap", "gfs")
 
 
 def run_max(model, run_dt=None):
     """
     The last forecast hour of one run. HRRR's 00, 06, 12 and 18Z runs go out 48
-    hours and the rest 18. Without a run, the furthest any run of the model goes.
+    hours (RRFS's 84) and the rest 18. Without a run, the furthest any run of the model goes.
     """
     m = MODELS[model]
     hours, longer = m.get("long", ((), m["max_fxx"]))
@@ -198,7 +209,7 @@ def long_run(model, run_dt):
     while r.hour not in hours:
         r -= timedelta(hours=1)
     return r
-MESO = ("hrrr", "rap")
+MESO = ("hrrr", "rrfs", "rap")
 
 
 # ---------------------------------------------------------------- colormaps --
@@ -275,7 +286,8 @@ def _arrival_scale(model, fxx):
 #   search    : regex identifying the GRIB message in the .idx. {f} is the
 #               forecast hour and {p} the previous frame's, for accumulations.
 #   product   : HRRR file family ("sfc" = wrfsfcf surface, "prs" = wrfprsf
-#               pressure); the other models keep everything in one file
+#               pressure; RRFS names its two 2dfld and prslev); the other
+#               models keep everything in one file
 #   models    : which models carry it (default: all four)
 #   per       : per-model overrides of anything here (a different search, mostly)
 #   conv      : callable applied to the raw array (unit conversion)
@@ -307,6 +319,8 @@ GFS_SNOW = dict(search=":APCP:surface:" + BUCKET, weight=":CSNOW:surface:{p}-{f}
 # same variable on the same level
 INST = r"(anl|\d+ hour fcst):"
 UV10 = dict(search=":UGRD:10 m above ground:", search_v=":VGRD:10 m above ground:", wind=True)
+# RRFS: no accumulated WEASD, so 10:1 snow is made from its snow-only water (TSNOWP, kg/m²)
+RRFS_SNOW = ":TSNOWP:surface:"
 
 FIELDS = {
     # ---- radar & storms -------------------------------------------------
@@ -320,32 +334,32 @@ FIELDS = {
     "refd1": dict(group="Radar & storms", label="Reflectivity (1 km AGL)", unit="dBZ",
         product="sfc", search=":REFD:1000 m above ground:", conv=None, cmap="_nws", vmin=5, vmax=75),
     "maxref": dict(group="Radar & storms", label="Max 1 km reflectivity, past {step} h", unit="dBZ",
-        models=("hrrr",), product="sfc", search=":MAXREF:1000 m above ground:", conv=None,
+        models=("hrrr", "rrfs"), product="sfc", search=":MAXREF:1000 m above ground:", conv=None,
         cmap="_nws", vmin=5, vmax=75, min_fxx=1),
     "retop": dict(group="Radar & storms", label="Echo top height", unit="kft",
         models=MESO, product="sfc", search=":RETOP:", conv=M2KFT, cmap="plasma",
         vmin=1, vmax=50, mask_under=True),
     "vil": dict(group="Radar & storms", label="Vertically integrated liquid", unit="kg/m²",
-        models=("hrrr",), product="sfc", search=":VIL:", conv=None, cmap="turbo",
+        models=("hrrr", "rrfs"), product="sfc", search=":VIL:", conv=None, cmap="turbo",
         vmin=1, vmax=70, mask_under=True),
     "uphl25": dict(group="Radar & storms", label="2–5 km updraft helicity (max)", unit="m²/s²",
-        models=("hrrr",), product="sfc", search=":MXUPHL:5000-2000 m above ground:", conv=None,
+        models=("hrrr", "rrfs"), product="sfc", search=":MXUPHL:5000-2000 m above ground:", conv=None,
         cmap="hot_r", vmin=10, vmax=150, mask_under=True, min_fxx=1),
     "uphl03": dict(group="Radar & storms", label="0–3 km updraft helicity (max)", unit="m²/s²",
-        models=("hrrr",), product="sfc", search=":MXUPHL:3000-0 m above ground:", conv=None,
+        models=("hrrr", "rrfs"), product="sfc", search=":MXUPHL:3000-0 m above ground:", conv=None,
         cmap="hot_r", vmin=10, vmax=120, mask_under=True, min_fxx=1),
     "uphl02": dict(group="Radar & storms", label="0–2 km updraft helicity (max)", unit="m²/s²",
         models=("hrrr",), product="sfc", search=":MXUPHL:2000-0 m above ground:", conv=None,
         cmap="hot_r", vmin=5, vmax=80, mask_under=True, min_fxx=1),
     "maxuvv": dict(group="Radar & storms", label="Max updraft speed", unit="m/s",
-        models=("hrrr",), product="sfc", search=":MAXUVV:", conv=None, cmap="YlOrRd",
+        models=("hrrr", "rrfs"), product="sfc", search=":MAXUVV:", conv=None, cmap="YlOrRd",
         vmin=2, vmax=40, mask_under=True, min_fxx=1),
     "maxdvv": dict(group="Radar & storms", label="Max downdraft speed", unit="m/s",
-        models=("hrrr",), product="sfc", search=":MAXDVV:", conv=lambda a: -a, cmap="PuBu",
+        models=("hrrr", "rrfs"), product="sfc", search=":MAXDVV:", conv=lambda a: -a, cmap="PuBu",
         vmin=2, vmax=25, mask_under=True, min_fxx=1),
     "hail": dict(group="Radar & storms", label="Max hail size", unit="in",
-        models=("hrrr",), product="sfc", search=":HAIL:entire atmosphere:", conv=M2IN, cmap="RdPu",
-        vmin=0.25, vmax=3, mask_under=True, min_fxx=1),
+        models=("hrrr", "rrfs"), product="sfc", search=":HAIL:entire atmosphere:", conv=M2IN, cmap="RdPu",
+        vmin=0.25, vmax=3, mask_under=True, min_fxx=1, per=dict(rrfs=dict(search=":HAIL:surface:"))),
     "ltng": dict(group="Radar & storms", label="Lightning flash density", unit="fl/km²/5min",
         models=("hrrr",), product="sfc", search=":LTNG:", conv=None, cmap="YlOrRd",
         vmin=0.05, vmax=6, mask_under=True),
@@ -358,7 +372,7 @@ FIELDS = {
     "mucape": dict(group="Instability", label="Most-unstable CAPE", unit="J/kg",
         product="sfc", search=":CAPE:255-0 mb above ground:", conv=None, cmap="magma", vmin=0, vmax=5000),
     "cape03": dict(group="Instability", label="0–3 km CAPE", unit="J/kg",
-        models=("hrrr", "rap"), product="sfc", search=":CAPE:0-3000 m above ground:", conv=None,
+        models=MESO, product="sfc", search=":CAPE:0-3000 m above ground:", conv=None,
         cmap="magma", vmin=0, vmax=300),
     "cin": dict(group="Instability", label="Surface CIN", unit="J/kg",
         product="sfc", search=":CIN:surface:", conv=None, cmap="cool", vmin=-300, vmax=0),
@@ -378,7 +392,7 @@ FIELDS = {
         search_v=":VVCSH:0-6000 m above ground:", wind=True, conv=MS2KT, cmap="viridis",
         vmin=0, vmax=90),
     "shear01": dict(group="Rotation & shear", label="0–1 km bulk shear", unit="kt",
-        models=("hrrr",), product="sfc", search=":VUCSH:0-1000 m above ground:",
+        models=("hrrr", "rrfs"), product="sfc", search=":VUCSH:0-1000 m above ground:",
         search_v=":VVCSH:0-1000 m above ground:", wind=True, conv=MS2KT, cmap="viridis",
         vmin=0, vmax=50),
 
@@ -391,12 +405,12 @@ FIELDS = {
         product="sfc", search=":RH:2 m above ground:", conv=None, cmap="YlGnBu", vmin=0, vmax=100),
     "wind10m": dict(group="Surface weather", label="10 m wind speed", unit="mph",
         product="sfc", search=":WIND:10 m above ground:", conv=MS2MPH, cmap="viridis", vmin=0, vmax=70,
-        per=dict(rap=UV10, gfs=UV10)),
+        per=dict(rrfs=UV10, rap=UV10, gfs=UV10)),
     "gust": dict(group="Surface weather", label="Surface wind gust", unit="mph",
         product="sfc", search=":GUST:surface:", conv=MS2MPH, cmap="plasma", vmin=0, vmax=90),
     "mslp": dict(group="Surface weather", label="Mean sea-level pressure", unit="hPa",
         product="sfc", search=":MSLMA:", conv=lambda a: a / 100.0, cmap="Spectral_r", vmin=980, vmax=1040,
-        per=dict(gfs=dict(search=":PRMSL:"))),
+        per=dict(rrfs=dict(search=":MSLET:"), gfs=dict(search=":PRMSL:"))),
     "vis": dict(group="Surface weather", label="Surface visibility", unit="mi",
         product="sfc", search=":VIS:surface:", conv=lambda a: a * 0.000621371, cmap="cividis", vmin=0, vmax=10),
 
@@ -420,16 +434,16 @@ FIELDS = {
 
     # ---- snow & ice -----------------------------------------------------
     "asnow": dict(group="Snow & ice", label="Total snowfall since run start", unit="in",
-        models=("hrrr", "rap"), product="sfc", search=":ASNOW:surface:" + TOTAL, conv=M2IN,
+        models=MESO, product="sfc", search=":ASNOW:surface:" + TOTAL, conv=M2IN,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1),
     "snow10": dict(group="Snow & ice", label="Total snowfall at 10:1 since run start", unit="in",
         product="sfc", search=":WEASD:surface:" + TOTAL, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
-        per=dict(gfs=dict(GFS_SNOW, accum=True))),
+        per=dict(rrfs=dict(search=RRFS_SNOW + TOTAL), gfs=dict(GFS_SNOW, accum=True))),
     "snow_step": dict(group="Snow & ice", label="{step}-hr snowfall at 10:1", unit="in",
         product="sfc", search=":WEASD:surface:" + BUCKET, conv=SWE2SNOW,
         levels=SNOW_LEVELS, colors=SNOW_COLORS, vmin=0.1, vmax=48, mask_under=True, min_fxx=1,
-        per=dict(gfs=GFS_SNOW)),
+        per=dict(rrfs=dict(search=RRFS_SNOW + BUCKET), gfs=GFS_SNOW)),
     # Kuchera snowfall: the blend's liquid water, times a snow-to-liquid ratio set
     # by how cold the snowing layer is (see _kuchera_ratio). Blend only.
     "kuchera": dict(group="Snow & ice", label="Total snowfall, Kuchera ratio, since run start", unit="in",
@@ -450,7 +464,7 @@ FIELDS = {
         models=("hrrr", "rap"), product="sfc", search=":FRZR:surface:" + TOTAL, conv=MM2IN,
         levels=ICE_LEVELS, colors=ICE_COLORS, vmin=0.01, vmax=1, mask_under=True, min_fxx=1),
     "cpofp": dict(group="Snow & ice", label="Share of precipitation frozen", unit="%",
-        models=("hrrr", "gfs"), product="sfc", search=":CPOFP:surface:", conv=None,
+        models=("hrrr", "rrfs", "gfs"), product="sfc", search=":CPOFP:surface:", conv=None,
         cmap="cool_r", vmin=1, vmax=100, mask_under=True),
     "snod": dict(group="Snow & ice", label="Snow depth on the ground", unit="in",
         product="sfc", search=":SNOD:surface:", conv=M2IN,
@@ -459,36 +473,37 @@ FIELDS = {
         product="sfc", search=":WEASD:surface:" + INST, conv=MM2IN, cmap="PuBu",
         vmin=0.05, vmax=10, mask_under=True),
     "snowc": dict(group="Snow & ice", label="Snow cover", unit="%",
-        models=("hrrr",), product="sfc", search=":SNOWC:surface:", conv=None, cmap="Blues",
+        models=("hrrr", "rrfs"), product="sfc", search=":SNOWC:surface:", conv=None, cmap="Blues",
         vmin=5, vmax=100, mask_under=True),
     # not a model field: worked out from the lake, the air over it and the wind
     # (see _lake_effect). RAP's file has no land mask, so it sits this one out.
     "lake_effect": dict(group="Snow & ice", label="Lake effect potential", unit="of 100",
-        models=("hrrr", "gfs", "ecmwf"), product="sfc", lake=True, search=":TMP:surface:",
+        models=("hrrr", "rrfs", "gfs", "ecmwf"), product="sfc", lake=True, search=":TMP:surface:",
         conv=None, typed=LAKE_TYPED, vmin=15, vmax=100, mask_under=True, rev="t1"),
     "frzlvl": dict(group="Snow & ice", label="Freezing level height", unit="kft",
-        models=("hrrr",), product="sfc", search=":HGT:0C isotherm:", conv=M2KFT, cmap="Spectral",
+        models=("hrrr", "rrfs"), product="sfc", search=":HGT:0C isotherm:", conv=M2KFT, cmap="Spectral",
         vmin=0, vmax=16),
 
     # ---- clouds & radiation --------------------------------------------
     "tcdc": dict(group="Clouds & radiation", label="Total cloud cover", unit="%",
         product="sfc", search=":TCDC:entire atmosphere:" + INST, conv=None, cmap="_cloud", vmin=0, vmax=100,
-        rev="c1"),
+        rev="c1", per=dict(rrfs=dict(
+            search=r":TCDC:entire atmosphere \(considered as a single layer\):" + INST))),
     "ceil": dict(group="Clouds & radiation", label="Cloud ceiling height", unit="kft",
         product="sfc", search=":HGT:cloud ceiling:", conv=M2KFT, cmap="cividis",
         vmin=0, vmax=12),
     "dswrf": dict(group="Clouds & radiation", label="Downward shortwave", unit="W/m²",
-        models=("hrrr",), product="sfc", search=":DSWRF:surface:" + INST, conv=None,
+        models=("hrrr", "rrfs"), product="sfc", search=":DSWRF:surface:" + INST, conv=None,
         cmap="inferno", vmin=0, vmax=1000),
     "hpbl": dict(group="Clouds & radiation", label="Boundary-layer height", unit="m",
         product="sfc", search=":HPBL:surface:", conv=None, cmap="viridis", vmin=0, vmax=3000),
 
     # ---- smoke (HRRR-Smoke) --------------------------------------------
     "smoke_sfc": dict(group="Smoke", label="Near-surface smoke", unit="µg/m³",
-        models=("hrrr", "rap"), product="sfc", search=":MASSDEN:8 m above ground:",
+        models=MESO, product="sfc", search=":MASSDEN:8 m above ground:",
         conv=lambda a: a * 1e9, cmap="YlOrRd", vmin=1, vmax=100, mask_under=True),
     "colmd": dict(group="Smoke", label="Vertically-integrated smoke", unit="mg/m²",
-        models=("hrrr",), product="sfc", search=":COLMD:", conv=lambda a: a * 1e6, cmap="YlOrRd",
+        models=("hrrr", "rrfs"), product="sfc", search=":COLMD:", conv=lambda a: a * 1e6, cmap="YlOrRd",
         vmin=1, vmax=200, mask_under=True),
 
     # ---- upper air (pressure levels) -----------------------------------
@@ -504,6 +519,7 @@ FIELDS = {
     "rh700": dict(group="Upper air", label="700 mb relative humidity", unit="%",
         product="prs", search=":RH:700 mb:", conv=None, cmap="YlGnBu", vmin=0, vmax=100),
     "w700": dict(group="Upper air", label="700 mb vertical velocity", unit="Pa/s",
+        models=("hrrr", "rap", "gfs"),          # RRFS posts w in m/s (DZDT), not Pa/s
         product="prs", search=":VVEL:700 mb:", conv=None, cmap="RdBu", vmin=-3, vmax=3),
     "wind250": dict(group="Upper air", label="250 mb wind speed (jet)", unit="mph",
         product="prs", search=":UGRD:250 mb:", search_v=":VGRD:250 mb:", wind=True,
@@ -671,6 +687,7 @@ def extent_bounds():
 
 # ---------------------------------------------------------------- GRIB access
 def _grib_url(model, product, run_dt, fxx):
+    product = MODELS[model].get("products", {}).get(product, product)
     return MODELS[model]["url"].format(
         ymd=run_dt.strftime("%Y%m%d"), hh=run_dt.strftime("%H"), fxx=fxx, product=product)
 
@@ -1077,12 +1094,17 @@ def _lake_effect(model, run_dt, fxx):
     """
     from concurrent.futures import ThreadPoolExecutor
     import lake_effect
-    url = _grib_url(model, "sfc", run_dt, fxx)
+    sfc = _grib_url(model, "sfc", run_dt, fxx)
+    # RRFS keeps its pressure levels in a file of their own
+    lev = _grib_url(model, "prs", run_dt, fxx) if "products" in MODELS[model] else sfc
     want = LAKE_ECMWF if model == "ecmwf" else LAKE_NCEP
-    spans = {k: _locate(url, pat) for k, pat in want.items()}
-    uniq = sorted(set(spans.values()), key=lambda r: r[0])     # RAP: U and V share a message
+    spans = {}
+    for k, pat in want.items():
+        url = sfc if k in ("tsfc", "land", "ice") else lev
+        spans[k] = (url,) + _locate(url, pat)
+    uniq = sorted(set(spans.values()), key=lambda r: r[:2])    # RAP: U and V share a message
     with ThreadPoolExecutor(6) as ex:
-        raws = dict(zip(uniq, ex.map(lambda r: _http(url, rng=r), uniq)))
+        raws = dict(zip(uniq, ex.map(lambda r: _http(r[0], rng=r[1:]), uniq)))
     got, lat, lon = {}, None, None
     for span in uniq:
         arrs, lat, lon = _decode(model, raws[span])
@@ -1092,7 +1114,7 @@ def _lake_effect(model, run_dt, fxx):
     score = lake_effect.index(
         lat, lon, got["tsfc"], got["land"], got.get("ice"), got["t850"], got["t700"],
         {lv: (got["u%d" % lv], got["v%d" % lv]) for lv in (925, 850, 700)},
-        grid_relative=model == "hrrr")
+        grid_relative=model in ("hrrr", "rrfs"))
     t925 = got["t925"] - 273.15
     group = np.where(t925 <= -2.5, 2.0, np.where(t925 <= 0.5, 1.0, 0.0))
     return (group * 100.0 + np.clip(score, 0, 99)).astype("float32"), lat, lon
