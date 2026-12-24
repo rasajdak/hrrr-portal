@@ -1,0 +1,181 @@
+{
+ "city": "Buffalo",
+ "source": "City of Buffalo open data, Neighborhoods (ekfg-mtu8)",
+ "hoods": [
+  {
+   "name": "Allentown",
+   "lat": 42.8986,
+   "lon": -78.8761
+  },
+  {
+   "name": "Black Rock",
+   "lat": 42.9393,
+   "lon": -78.9018
+  },
+  {
+   "name": "Broadway Fillmore",
+   "lat": 42.8903,
+   "lon": -78.8396
+  },
+  {
+   "name": "Central",
+   "lat": 42.876,
+   "lon": -78.8773
+  },
+  {
+   "name": "Central Park",
+   "lat": 42.948,
+   "lon": -78.8373
+  },
+  {
+   "name": "Delavan Grider",
+   "lat": 42.9219,
+   "lon": -78.8316
+  },
+  {
+   "name": "Ellicott",
+   "lat": 42.8753,
+   "lon": -78.857
+  },
+  {
+   "name": "Elmwood Bidwell",
+   "lat": 42.9245,
+   "lon": -78.8745
+  },
+  {
+   "name": "Elmwood Bryant",
+   "lat": 42.9096,
+   "lon": -78.876
+  },
+  {
+   "name": "Fillmore-Leroy",
+   "lat": 42.9331,
+   "lon": -78.8354
+  },
+  {
+   "name": "First Ward",
+   "lat": 42.866,
+   "lon": -78.8585
+  },
+  {
+   "name": "Fruit Belt",
+   "lat": 42.8992,
+   "lon": -78.8606
+  },
+  {
+   "name": "Genesee-Moselle",
+   "lat": 42.9068,
+   "lon": -78.8181
+  },
+  {
+   "name": "Grant-Amherst",
+   "lat": 42.9389,
+   "lon": -78.8886
+  },
+  {
+   "name": "Hamlin Park",
+   "lat": 42.9212,
+   "lon": -78.8485
+  },
+  {
+   "name": "Hopkins-Tifft",
+   "lat": 42.8462,
+   "lon": -78.842
+  },
+  {
+   "name": "Kaisertown",
+   "lat": 42.8712,
+   "lon": -78.8094
+  },
+  {
+   "name": "Kenfield",
+   "lat": 42.9278,
+   "lon": -78.8088
+  },
+  {
+   "name": "Kensington-Bailey",
+   "lat": 42.9398,
+   "lon": -78.8099
+  },
+  {
+   "name": "Lovejoy",
+   "lat": 42.8876,
+   "lon": -78.8121
+  },
+  {
+   "name": "Lower West Side",
+   "lat": 42.8927,
+   "lon": -78.8854
+  },
+  {
+   "name": "MLK Park",
+   "lat": 42.9093,
+   "lon": -78.8348
+  },
+  {
+   "name": "Masten Park",
+   "lat": 42.911,
+   "lon": -78.8556
+  },
+  {
+   "name": "North Park",
+   "lat": 42.9511,
+   "lon": -78.8608
+  },
+  {
+   "name": "Parkside",
+   "lat": 42.9367,
+   "lon": -78.86
+  },
+  {
+   "name": "Pratt-Willert",
+   "lat": 42.8871,
+   "lon": -78.8601
+  },
+  {
+   "name": "Riverside",
+   "lat": 42.955,
+   "lon": -78.9019
+  },
+  {
+   "name": "Schiller Park",
+   "lat": 42.9133,
+   "lon": -78.8055
+  },
+  {
+   "name": "Seneca Babcock",
+   "lat": 42.8702,
+   "lon": -78.8324
+  },
+  {
+   "name": "Seneca-Cazenovia",
+   "lat": 42.8569,
+   "lon": -78.8092
+  },
+  {
+   "name": "South Park",
+   "lat": 42.8427,
+   "lon": -78.8135
+  },
+  {
+   "name": "University Heights",
+   "lat": 42.951,
+   "lon": -78.8206
+  },
+  {
+   "name": "Upper West Side",
+   "lat": 42.9229,
+   "lon": -78.8934
+  },
+  {
+   "name": "West Hertel",
+   "lat": 42.9512,
+   "lon": -78.8867
+  },
+  {
+   "name": "West Side",
+   "lat": 42.9055,
+   "lon": -78.8927
+  }
+ ]
+}

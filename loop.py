@@ -678,8 +678,23 @@ def places(region, spots):
 def cities(region):
     """The places on the label sheet, as fractions across and down the map."""
     proj, x0, x1, y0, y1 = hr.frame(region)
-    return [dict(name=n, x=(cx - x0) / (x1 - x0), y=(y1 - cy) / (y1 - y0), major=bool(major))
-            for n, cx, cy, major in hr.city_labels(region, limit=18)]
+    out = [dict(name=n, x=(cx - x0) / (x1 - x0), y=(y1 - cy) / (y1 - y0), major=bool(major))
+           for n, cx, cy, major in hr.city_labels(region, limit=18)]
+    # Buffalo's neighborhoods (buffalo_hoods.json, verify/build_hoods.py), where
+    # the frame is fine enough to tell them apart: the snow loop gives the city
+    # the most any of them gets and names it, not the one point downtown.
+    if (x1 - x0) / dims(region)[2] <= 1500.0:
+        import json
+        import cartopy.crs as ccrs
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "buffalo_hoods.json")) as fh:
+            hoods = json.load(fh)
+        for c in out:
+            if c["name"] == hoods["city"]:
+                pts = proj.transform_points(ccrs.PlateCarree(), np.array([h["lon"] for h in hoods["hoods"]]),
+                                            np.array([h["lat"] for h in hoods["hoods"]]))
+                c["hoods"] = [dict(name=h["name"], x=float((px - x0) / (x1 - x0)), y=float((y1 - py) / (y1 - y0)))
+                              for h, (px, py, _) in zip(hoods["hoods"], pts)]
+    return out
 
 
 def meta(model, region, run=None, kind="radar"):
