@@ -400,11 +400,11 @@ FIELDS = {
     "t2m": dict(group="Surface weather", label="2 m temperature", unit="°F",
         product="sfc", search=":TMP:2 m above ground:", conv=K2F, cmap="turbo", vmin=-20, vmax=110),
     # the forecast minus the ERA5 1990-2019 normal for that day and hour
-    # (t2m_normal); GFS only for now, since its ten days are where a warm or
-    # cold spell shows. North America only: the normals file stops there.
+    # (t2m_normal), from whatever the model calls its 2 m temperature (see
+    # _anomaly). North America only: the normals file stops there.
     "t2m_anom": dict(group="Surface weather", label="2 m temperature vs normal", unit="°F",
-        models=("gfs",), product="sfc", search=":TMP:2 m above ground:", anom=True, conv=None,
-        cmap="RdBu_r", vmin=-30, vmax=30, rev="a1"),
+        models=ALL + ("ecmwf", "hrdps", "blend"), product="sfc", search=":TMP:2 m above ground:",
+        anom=True, conv=None, cmap="RdBu_r", vmin=-30, vmax=30, rev="a1"),
     "dpt2m": dict(group="Surface weather", label="2 m dewpoint", unit="°F",
         product="sfc", search=":DPT:2 m above ground:", conv=K2F, cmap="BrBG", vmin=0, vmax=85),
     "rh2m": dict(group="Surface weather", label="2 m relative humidity", unit="%",
@@ -2190,8 +2190,11 @@ def t2m_normal(when, lat, lon):
 
 def _anomaly(f, model, run_dt, fxx):
     """The 2 m temperature minus what is normal for that day and hour, in Fahrenheit degrees."""
-    arrs, lat, lon = _one(model, _grib_url(model, f.get("product", "sfc"), run_dt, fxx), f["search"])
-    return (arrs[0] - t2m_normal(run_dt + timedelta(hours=fxx), lat, lon)) * 1.8, lat, lon
+    data, lat, lon = _fetch(spec("t2m", model), model, run_dt, fxx)
+    normal = t2m_normal(run_dt + timedelta(hours=fxx), lat, lon)
+    if model == "blend":                               # the blend comes in Fahrenheit already
+        return data - K2F(normal), lat, lon
+    return (data - normal) * 1.8, lat, lon
 
 
 def map_lonlat(region, shape, fx, fy):

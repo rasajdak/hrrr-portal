@@ -38,7 +38,7 @@
   <div id="bar">
     <h1>Futurecast loop</h1>
     <div class="group"><label for="kind">Show</label>
-      <select id="kind"><option value="radar">Radar</option><option value="temp">Temperature</option><option value="gust">Wind gusts</option><option value="cloud">Cloud cover</option><option value="snow">Snow accumulation</option><option value="lake">Lake effect</option></select></div>
+      <select id="kind"><option value="radar">Radar</option><option value="temp">Temperature</option><option value="anom">Temperature vs normal</option><option value="gust">Wind gusts</option><option value="cloud">Cloud cover</option><option value="snow">Snow accumulation</option><option value="lake">Lake effect</option></select></div>
     <div class="group"><label for="model">Model</label><select id="model"></select></div>
     <div class="group"><label for="region">Region</label><select id="region"></select></div>
     <div class="group" title="Which model run the loop plays. Times are Eastern. A dot marks a run whose frames are already drawn.">
@@ -96,12 +96,13 @@
   var peakGrid=[], peaks=null;                          // snow: each frame at quarter size, and where the final totals peak
   var cityVals=[];                                      // per frame, each city's number (temperature, gusts)
   try{ MODEL=localStorage.getItem("loopmodel")||MODEL; REGION=localStorage.getItem("region")||REGION; KIND=localStorage.getItem("loopkind")||KIND; }catch(e){}
-  if(["radar","temp","gust","cloud","snow","lake"].indexOf(KIND)<0) KIND="radar";
+  if(["radar","temp","anom","gust","cloud","snow","lake"].indexOf(KIND)<0) KIND="radar";
   var HELP={
     radar:"Simulated radar from the model, coloured by what is falling: green rain, pink wintry mix, blue snow. Between forecast times the weather is carried along its own motion, so bands travel. Space plays and pauses.",
     temp:"The model's temperature 2 m above the ground, with the number at each city. The freezing line is where blue turns green. Space plays and pauses.",
     gust:"The strongest wind gusts the model expects near the ground, with the number at each city. Calm air under about 15 mph is left clear. Space plays and pauses.",
     cloud:"The model's total cloud cover, drawn the way a satellite would see it: clear sky shows the ground, thin cloud is a grey veil, overcast is white. Hourly, since HRRR's 15-minute files carry no clouds. Space plays and pauses.",
+    anom:"How far the model's temperature is from normal for that day and hour, with the difference at each city: red is warmer than normal, blue colder. Normal is the 1990 to 2019 average (ERA5). North America only. Space plays and pauses.",
     snow:"The snow the model has put down since the run began, adding up hour by hour, with the total so far at each city (for Buffalo, the most any neighborhood gets, with its name) and, ringed in yellow, at the heart of each band. Under a tenth of an inch is left clear. For the longest view pick an HRRR run marked 48 h. Space plays and pauses.",
     lake:"Where the Great Lakes could set off lake effect bands, scored 0 to 100 from the model's wind, the lake's warmth against the air at 850 mb, the hills downwind, and wind shear and capping aloft. Coloured by what it would fall as. It is potential, not the model's own snow, so it reads days out. Hourly. Space plays and pauses."
   };
@@ -512,7 +513,7 @@
       if((META.kind==="gust"||META.kind==="lake")&&v<sc.clear[0]) return;   // calm, or no score: nothing to say
       if(META.kind==="snow"&&v<0.1) return;                                 // no snow yet
       // tenths while a total is small (sc.places), whole numbers once it is not
-      var x=c.x*MW, y=HEAD+c.y*MH-(TALL?16:12), txt=(sc.places&&v<10?v.toFixed(sc.places):String(Math.round(v)))+(META.kind==="temp"?"°":(META.kind==="snow"?'"':""));
+      var x=c.x*MW, y=HEAD+c.y*MH-(TALL?16:12), txt=(sc.signed&&Math.round(v)>0?"+":"")+(sc.places&&v<10?v.toFixed(sc.places):String(Math.round(v)))+(META.kind==="temp"?"°":(META.kind==="snow"?'"':""));
       ctx.font='600 '+Math.round(c.major?big:big*0.82)+'px "Barlow Condensed", Barlow, sans-serif';
       ctx.lineWidth=TALL?7:6; ctx.strokeStyle="rgba(15,23,35,.88)"; ctx.strokeText(txt,x,y);
       ctx.fillStyle="#fff"; ctx.fillText(txt,x,y);

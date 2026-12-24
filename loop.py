@@ -110,6 +110,16 @@ KINDS = {
     # whichever is strongest (`typed`). A score is no echo that travels, so it
     # blends in place, and it is worked out from hourly files (`hourly`).
     # Numbers at the cities only where there is a score to speak of.
+    # How far the 2 m temperature is from normal for the day and hour
+    # (hr.t2m_normal: ERA5 1990-2019). Red is warmer than normal, blue colder,
+    # near normal is left almost clear. Where there is no normal (off North
+    # America) it reads as none (`fill`).
+    "anom": dict(label="Temperature vs normal", title="Temperature vs normal", field="t2m_anom", unit="°F",
+                 lo=-40.0, hi=40.0, alpha=0.72, clear=None, fill=0.0, signed=True, edge=20,
+                 ticks=[-30, -20, -10, 0, 10, 20, 30],
+                 stops=[(-40, "#1b2a6b"), (-30, "#053061"), (-20, "#2166ac"), (-12, "#4393c3"), (-6, "#92c5de"),
+                        (-2, "#e6eef2"), (0, "#f4f1ec"), (2, "#f6e6dc"), (6, "#f4a582"), (12, "#d6604d"),
+                        (20, "#b2182b"), (30, "#67001f"), (40, "#3d0013")]),
     # Snowfall adding up since the run began: the model's own accumulated snow
     # where it has one, 10:1 snow where it does not (`field` lists both, first
     # that the model carries wins). A total, so hourly files (`hourly`), nothing
@@ -271,6 +281,16 @@ def _scalar(model, run_dt, m, kind):
         # a total has nothing in it yet at the start of the run
         data, lat, lon = hr._fetch(f, model, run_dt, f["min_fxx"])
         return np.zeros_like(data), lat, lon
+    if f.get("anom"):
+        # the temperature the usual way (HRRR's 15-minute files included), less the normal then
+        t = hr.spec("t2m", model)
+        if model == "hrrr" and m <= LOOPS["hrrr"]["to"]:
+            url = hr._grib_url("hrrr", "subh", run_dt, int(math.ceil(m / 60.0)))
+            arrs, lat, lon = hr._one(model, url, t["search"].rstrip(":") + ":" + ("anl:" if m == 0 else "%d min fcst:" % m))
+            data = arrs[0]
+        else:
+            data, lat, lon = hr._fetch(t, model, run_dt, m // 60)
+        return (data - hr.t2m_normal(run_dt + timedelta(minutes=m), lat, lon)) * 1.8, lat, lon
     if model == "hrrr" and not k.get("hourly") and m <= LOOPS["hrrr"]["to"]:
         url = hr._grib_url("hrrr", "subh", run_dt, int(math.ceil(m / 60.0)))
         when = "anl:" if m == 0 else "%d min fcst:" % m
@@ -413,20 +433,21 @@ def _scalar_frames(model, run_dt, m, regions, kind):
     from PIL import Image
     k = KINDS[kind]
     data, lat, lon = _scalar(model, run_dt, m, kind)
-    data = np.where(np.isfinite(data), data, k["lo"]).astype("float32")
+    data = np.where(np.isfinite(data), data, k.get("fill", k["lo"])).astype("float32")
     for region in regions:
         i, j = _index(model, region, lat, lon)
         cell = abs(float(i[0, 0] - i[-1, 0])) / i.shape[0]
         passes = 2 if cell > 0.5 else int(min(10, round(1.5 / max(cell, 0.05))))
         # off the grid reads as the bottom of the scale (clear, for gusts)
         ok = (i >= 0) & (i <= lat.shape[0] - 1) & (j >= 0) & (j <= lat.shape[1] - 1)
-        v = np.where(ok, _sample(data, i, j), k["lo"])
+        v = np.where(ok, _sample(data, i, j), k.get("fill", k["lo"]))
         if k.get("edge"):
             # feathered out over the last `edge` grid cells, so cloud does not
             # stop on a hard line where the model's grid ends
             n, mm = lat.shape
             near = np.minimum(np.minimum(i, n - 1 - i), np.minimum(j, mm - 1 - j))
-            v = k["lo"] + (v - k["lo"]) * np.clip(near / k["edge"], 0.0, 1.0)
+            base = k.get("fill", k["lo"])
+            v = base + (v - base) * np.clip(near / k["edge"], 0.0, 1.0)
         v = hr._smooth(v, passes)
         part = np.clip((v - k["lo"]) / (k["hi"] - k["lo"]), 0.0, 1.0)
         r = np.round((np.sqrt(part) if k.get("root") else part) * 255.0).astype("uint8")
@@ -728,7 +749,7 @@ def meta(model, region, run=None, kind="radar"):
         scale = dict(
             unit=k["unit"], lo=k["lo"], hi=k["hi"], alpha=k["alpha"], clear=k["clear"],
             ticks=k["ticks"], stops=k["stops"], shadow=k.get("shadow", 0.0),
-            root=bool(k.get("root")), places=k.get("places", 0),
+            root=bool(k.get("root")), places=k.get("places", 0), signed=bool(k.get("signed")),
             cities=cities(region) if k.get("numbers", True) else None)
     # how a typed picture's colour steps run: first level, step, and the
     # value at full brightness in a frame (radar: 5 dBZ, 10 dBZ steps, 75 dBZ)

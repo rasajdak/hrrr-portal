@@ -79,7 +79,7 @@ WIDE = dict(
     loop_areas=["wny", "newyork", "northeast", "greatlakes", "conus",
                 "wny@tall", "newyork@tall", "northeast@tall", "greatlakes@tall"],
     # temperature, gust and cloud loops: one download a frame, not six
-    loop_kinds=["radar", "temp", "gust", "cloud", "snow", "lake"],
+    loop_kinds=["radar", "temp", "anom", "gust", "cloud", "snow", "lake"],
     plan={
         "hrrr":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=1, to=18, arrive=[18], lake=1,
                       long=dict(at=[24, 30, 36, 42, 48], every=1, arrive=[36, 48], lake=3)),
