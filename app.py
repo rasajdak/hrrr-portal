@@ -318,6 +318,20 @@ def loop_flow():
     return send_file(path, mimetype="image/png", max_age=86400)
 
 
+@app.route("/api/loop/places")
+def loop_places():
+    """The town at each spot of a loop frame: at=x,y;x,y as fractions across and down."""
+    try:
+        region = request.args.get("region", "wny")
+        hr.region_parts(region)
+        spots = [tuple(float(v) for v in p.split(",")) for p in request.args.get("at", "").split(";") if p][:12]
+        if any(len(p) != 2 or not (0 <= p[0] <= 1 and 0 <= p[1] <= 1) for p in spots):
+            raise ValueError("at is x,y;x,y in fractions of the frame")
+        return jsonify(names=loop.places(region, spots))
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+
+
 @app.route("/api/loop/base")
 def loop_base():
     try:
@@ -399,6 +413,44 @@ def static_map():
     resp = send_file(path, mimetype="image/png", max_age=86400,
                      as_attachment=request.args.get("dl") == "1", download_name=name)
     return resp
+
+
+@app.route("/api/map/point")
+def static_map_point():
+    """
+    What a static map shows at one spot on its sheet. x and y are fractions of
+    the picture, from its top left; the answer is the place and the field's
+    value there (the nearest model grid point, the same as the live map's).
+    """
+    try:
+        model, field, run, fxx, region = _map_args()
+        shape = _shape()
+        fx, fy = float(request.args.get("x")), float(request.args.get("y"))
+        f = hr.spec(field, model)
+        where = hr.map_lonlat(region, shape, fx, fy)
+        if where is None:
+            return jsonify(off=True)
+        lon, lat = where
+        val = hr.sample(field, run, fxx, lat, lon, model)
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:
+        app.logger.error("map point failed: %s", e)
+        return jsonify(error="sample failed: %s" % e), 502
+    text = None
+    if f.get("arrival") and val is not None:
+        from zoneinfo import ZoneInfo
+        if val < 0:
+            text = "Now"
+        else:
+            import datetime as _dt
+            t = run.replace(tzinfo=_dt.timezone.utc) + _dt.timedelta(hours=val)
+            text = t.astimezone(ZoneInfo(hr.REGIONS[region]["tz"])).strftime("%a %-I:%M %p")
+    elif f.get("cats") and val is not None:
+        i = int(round(val)) - 1
+        text = f["cats"][i] if 0 <= i < len(f["cats"]) else "None"
+    return jsonify(lat=round(lat, 3), lon=round(lon, 3), value=val, unit=f["unit"],
+                   label=f["label"], text=text)
 
 
 # Kept maps. The render cache is keyed by hash and free to be emptied; a map

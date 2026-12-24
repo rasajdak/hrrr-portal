@@ -33,6 +33,8 @@ import math
 import os
 from datetime import datetime, timezone, timedelta
 
+import time
+
 import numpy as np
 
 import hrrr_render as hr
@@ -60,7 +62,9 @@ def _tag(region):
 # 15-minute fields in its sub-hourly files, which is what makes its loop smooth;
 # the others are blended across their own, longer steps.
 LOOPS = {
-    "hrrr":  dict(step=15,  to=18 * 60,  label="HRRR, next 18 hours"),
+    # HRRR: its 00, 06, 12 and 18Z runs go on to 48 hours, but the 15-minute
+    # files stop at 18, so the rest of a long run is hourly (long=(to, step))
+    "hrrr":  dict(step=15,  to=18 * 60,  long=(48 * 60, 60), label="HRRR, next 18 to 48 hours"),
     # RRFS: only its 00, 06, 12 and 18Z runs reach 60 hours (cycle: hours between them)
     "rrfs":  dict(step=60,  to=60 * 60,  cycle=6, label="RRFS 3 km, next 60 hours"),
     # GFS: hourly files to 120 h, then only every 3 h to 384 h (late=(from, step))
@@ -106,6 +110,16 @@ KINDS = {
     # whichever is strongest (`typed`). A score is no echo that travels, so it
     # blends in place, and it is worked out from hourly files (`hourly`).
     # Numbers at the cities only where there is a score to speak of.
+    # Snowfall adding up since the run began: the model's own accumulated snow
+    # where it has one, 10:1 snow where it does not (`field` lists both, first
+    # that the model carries wins). A total, so hourly files (`hourly`), nothing
+    # at the start, and it blends in place. Coded as its square root (`root`),
+    # which keeps the first half inch readable in eight bits and still reaches
+    # four feet. City numbers to a tenth of an inch (`places`).
+    "snow": dict(label="Snow accumulation", title="Snowfall so far", field=("asnow", "snow10"), unit="in",
+                 lo=0.0, hi=48.0, alpha=0.9, clear=(0.05, 0.4), hourly=True, root=True, places=1,
+                 ticks=[1, 3, 6, 12, 18, 24, 36],
+                 stops=[(0, hr.SNOW_COLORS[0])] + [(lv, c) for lv, c in zip(hr.SNOW_LEVELS[1:], hr.SNOW_COLORS[1:])]),
     "lake": dict(label="Lake effect", title="Lake effect potential", field="lake_effect", unit="of 100",
                  lo=0.0, hi=100.0, clear=(15.0, 15.0), hourly=True,
                  typed=dict(colors=hr.LAKE_COLORS, levels=hr.LAKE_LEVELS, span=hr.LAKE_TYPED["span"])),
@@ -153,26 +167,72 @@ def step(model, kind="radar"):
     return max(LOOPS[model]["step"], 60 if KINDS[kind].get("hourly") else 0)
 
 
-def minutes(model, kind="radar"):
-    """Every frame time: at the model's step, and at its later step past `late`, if it has one."""
+def field_of(model, kind):
+    """The field a kind shows on one model: the first of its choices the model carries."""
+    names = KINDS[kind]["field"]
+    names = (names,) if isinstance(names, str) else names
+    for n in names[:-1]:
+        try:
+            hr.spec(n, model)
+            return n
+        except ValueError:
+            pass
+    return names[-1]
+
+
+_LONG = {}              # (model, run) -> when its last hour was last looked for, or True once seen
+
+
+def goes_long(model, run_dt):
+    """
+    True if this run's loop carries on past the model's ordinary length: a run
+    that goes the long way (HRRR's 00, 06, 12 and 18Z) whose last hour is
+    posted. Asked of AWS at most once every few minutes until it is there.
+    """
+    lg = LOOPS[model].get("long")
+    if not lg or run_dt is None or run_dt.hour not in hr.MODELS[model].get("long", ((),))[0]:
+        return False
+    key = (model, run_dt.strftime("%Y%m%d%H"))
+    seen = _LONG.get(key)
+    if seen is True:
+        return True
+    if seen and time.time() - seen < 300:
+        return False
+    if hr._exists(hr._index_url(hr._grib_url(model, "sfc", run_dt, lg[0] // 60))):
+        _LONG[key] = True
+        return True
+    _LONG[key] = time.time()
+    return False
+
+
+def minutes(model, kind="radar", run=None):
+    """
+    Every frame time: at the model's step, and at its later step past `late`,
+    if it has one. Given a run that goes the long way, its hours past the
+    ordinary end as well (`long`).
+    """
     to, s = LOOPS[model]["to"], step(model, kind)
     late = LOOPS[model].get("late")
-    if not late:
-        return list(range(0, to + 1, s))
-    cut, ls = late
-    return list(range(0, min(cut, to) + 1, s)) + list(range(cut + ls, to + 1, max(ls, s)))
+    if late:
+        cut, ls = late
+        return list(range(0, min(cut, to) + 1, s)) + list(range(cut + ls, to + 1, max(ls, s)))
+    out = list(range(0, to + 1, s))
+    if goes_long(model, run):
+        end, ls = LOOPS[model]["long"]
+        out += list(range(to + max(ls, s), end + 1, max(ls, s)))
+    return out
 
 
-def next_minute(model, m, kind="radar"):
+def next_minute(model, m, kind="radar", run=None):
     """The frame time after m, or None if m is the last one or not a frame time."""
-    ms = minutes(model, kind)
+    ms = minutes(model, kind, run)
     i = ms.index(m) if m in ms else -1
     return ms[i + 1] if 0 <= i < len(ms) - 1 else None
 
 
-def prev_minute(model, m, kind="radar"):
+def prev_minute(model, m, kind="radar", run=None):
     """The frame time before m, or None."""
-    ms = minutes(model, kind)
+    ms = minutes(model, kind, run)
     i = ms.index(m) if m in ms else -1
     return ms[i - 1] if i > 0 else None
 
@@ -180,7 +240,7 @@ def prev_minute(model, m, kind="radar"):
 # ----------------------------------------------------------------- weather ---
 def _fields(model, run_dt, m):
     """(dbz, kind, t2m, lat, lon) on the model grid at m minutes into the run."""
-    if model == "hrrr":
+    if model == "hrrr" and m <= LOOPS["hrrr"]["to"]:
         url = hr._grib_url("hrrr", "subh", run_dt, int(math.ceil(m / 60.0)))
         when = "anl:" if m == 0 else "%d min fcst:" % m
         one = lambda var: hr._one(model, url, ":%s:%s" % (var, when))
@@ -206,8 +266,12 @@ def _fields(model, run_dt, m):
 def _scalar(model, run_dt, m, kind):
     """(values in the kind's units, lat, lon) at m minutes into the run."""
     k = KINDS[kind]
-    f = hr.spec(k["field"], model)
-    if model == "hrrr" and not k.get("hourly"):
+    f = hr.spec(field_of(model, kind), model)
+    if f["min_fxx"] and m // 60 < f["min_fxx"]:
+        # a total has nothing in it yet at the start of the run
+        data, lat, lon = hr._fetch(f, model, run_dt, f["min_fxx"])
+        return np.zeros_like(data), lat, lon
+    if model == "hrrr" and not k.get("hourly") and m <= LOOPS["hrrr"]["to"]:
         url = hr._grib_url("hrrr", "subh", run_dt, int(math.ceil(m / 60.0)))
         when = "anl:" if m == 0 else "%d min fcst:" % m
         arrs, lat, lon = hr._one(model, url, f["search"].rstrip(":") + ":" + when)
@@ -364,7 +428,8 @@ def _scalar_frames(model, run_dt, m, regions, kind):
             near = np.minimum(np.minimum(i, n - 1 - i), np.minimum(j, mm - 1 - j))
             v = k["lo"] + (v - k["lo"]) * np.clip(near / k["edge"], 0.0, 1.0)
         v = hr._smooth(v, passes)
-        r = np.clip(np.round((v - k["lo"]) / (k["hi"] - k["lo"]) * 255.0), 0, 255).astype("uint8")
+        part = np.clip((v - k["lo"]) / (k["hi"] - k["lo"]), 0.0, 1.0)
+        r = np.round((np.sqrt(part) if k.get("root") else part) * 255.0).astype("uint8")
         rgb = np.zeros(r.shape + (3,), dtype="uint8")
         rgb[..., 0] = r
         path = frame_path(model, run_dt, m, region, kind)
@@ -376,8 +441,8 @@ def _scalar_frames(model, run_dt, m, regions, kind):
 def _pair_up(model, run_dt, m, regions):
     """Work out the flow to and from a frame's neighbours wherever both ends exist."""
     for region in regions:
-        for a in (prev_minute(model, m), m):
-            b = next_minute(model, a) if a is not None else None
+        for a in (prev_minute(model, m, run=run_dt), m):
+            b = next_minute(model, a, run=run_dt) if a is not None else None
             if b is not None \
                     and os.path.exists(frame_path(model, run_dt, a, region)) \
                     and os.path.exists(frame_path(model, run_dt, b, region)) \
@@ -389,20 +454,25 @@ def _pair_up(model, run_dt, m, regions):
 
 
 # ------------------------------------------------------------------- flow ---
-FLOW_REV = "F1"
+FLOW_REV = "F2"
 _DS, _WIN, _STRIDE = 4, 5, 4        # work at 1/4 size; 11 x 11 windows every 4th cell
 
 
 @hr._locked
-def flow_scale(model, region):
+def flow_scale(model, region, gap=None):
     """
     The largest displacement, in frame pixels, the flow of this model and
     region can express: weather moving 40 m/s for one step, capped where the
-    search would stop being a search. It is also the scale the PNG is coded in.
+    search would stop being a search. Without `gap` it is for the model's
+    longest step, which is the scale every flow PNG of the model is coded in;
+    with `gap` (minutes between two frames) it is how far to search that pair.
     """
     _, x0, x1, _, _ = hr.frame(region)
     px = (x1 - x0) / dims(region)[2]                          # metres per frame pixel
-    return float(min(96.0, max(8.0, 40.0 * LOOPS[model]["step"] * 60.0 / px)))
+    lg = LOOPS[model].get("long")
+    if gap is None or not lg:
+        gap = max(LOOPS[model]["step"], lg[1] if lg else 0)
+    return float(min(96.0, max(8.0, 40.0 * gap * 60.0 / px)))
 
 
 def _boxsum(a, r):
@@ -463,7 +533,7 @@ def flow_path(model, run_dt, m, region):
 
 def flow_png(model, run_dt, m, region):
     """The flow from the frame at m minutes to the next one. Makes both if need be."""
-    nxt = next_minute(model, m)
+    nxt = next_minute(model, m, run=run_dt)
     if nxt is None:
         raise ValueError("no pair of frames starts at %d minutes" % m)
     path = flow_path(model, run_dt, m, region)
@@ -474,7 +544,7 @@ def flow_png(model, run_dt, m, region):
     frames(model, run_dt, nxt, [region], flows=False)
     load = lambda mm: np.asarray(Image.open(frame_path(model, run_dt, mm, region)), dtype="float32").max(-1) / 255.0
     maxd = flow_scale(model, region)
-    d = np.clip(_flow(load(m), load(nxt), maxd) / maxd, -1, 1)
+    d = np.clip(_flow(load(m), load(nxt), flow_scale(model, region, nxt - m)) / maxd, -1, 1)
     rgb = np.zeros(d.shape[:2] + (3,), dtype="uint8")
     rgb[..., :2] = np.round(128 + d * 127).astype("uint8")
     tmp = hr.part_name(path)
@@ -491,7 +561,7 @@ def frame_path(model, run_dt, m, region, kind="radar"):
 
 def frame_png(model, run_dt, m, region, kind="radar"):
     _kind(kind)
-    if m not in minutes(model, kind):
+    if m not in minutes(model, kind, run_dt):
         raise ValueError("%s frames are every %d minutes out to %d hours" % (
             hr.MODELS[model]["label"], step(model, kind), LOOPS[model]["to"] // 60))
     frames(model, run_dt, m, [region], kind=kind)
@@ -582,13 +652,26 @@ def recent_runs(model, region, have, count=None, kind="radar"):
     """
     cycle = LOOPS[model].get("cycle") or hr.MODELS[model]["cycle"]
     count = count or {1: 10, 6: 5, 12: 4}.get(cycle, 5)
-    latest, mins = latest_run(model), minutes(model, kind)
+    latest = latest_run(model)
     out = []
     for k in range(count):
         r = latest - timedelta(hours=k * cycle)
+        mins = minutes(model, kind, r)
         out.append(dict(run=r.strftime("%Y%m%d%H"), iso=r.strftime("%Y-%m-%dT%H:00:00Z"),
                         ready=sum(os.path.basename(frame_path(model, r, m, region, kind)) in have for m in mins),
-                        of=len(mins)))
+                        of=len(mins), hours=mins[-1] // 60))
+    return out
+
+
+@hr._locked
+def places(region, spots):
+    """The town at each (x, y) spot of a region's frame (fractions across and down), or None."""
+    import cartopy.crs as ccrs
+    proj, x0, x1, y0, y1 = hr.frame(region)
+    out = []
+    for fx, fy in spots:
+        lon, lat = ccrs.PlateCarree().transform_point(x0 + fx * (x1 - x0), y1 - fy * (y1 - y0), proj)
+        out.append(hr.place_near(float(lat), float(lon)))
     return out
 
 
@@ -616,11 +699,11 @@ def meta(model, region, run=None, kind="radar"):
     if LOOPS[model].get("cycle"):
         run = hr.long_run(model, run)       # a short run asked for: the long one before it
     stamp = run.strftime("%Y%m%d%H")
-    mins = minutes(model, kind)
+    mins = minutes(model, kind, run)
     have = {n for n in os.listdir(hr.CACHE_DIR) if n.startswith("loop_")}
     k = KINDS[kind]
     if k.get("field"):
-        hr.spec(k["field"], model)          # ValueError if this model does not carry it
+        hr.spec(field_of(model, kind), model)   # ValueError if this model does not carry it
     typed = k.get("typed")
     if kind == "radar":
         scale = {}
@@ -630,6 +713,7 @@ def meta(model, region, run=None, kind="radar"):
         scale = dict(
             unit=k["unit"], lo=k["lo"], hi=k["hi"], alpha=k["alpha"], clear=k["clear"],
             ticks=k["ticks"], stops=k["stops"], shadow=k.get("shadow", 0.0),
+            root=bool(k.get("root")), places=k.get("places", 0),
             cities=cities(region) if k.get("numbers", True) else None)
     # how a typed picture's colour steps run: first level, step, and the
     # value at full brightness in a frame (radar: 5 dBZ, 10 dBZ steps, 75 dBZ)
@@ -642,7 +726,7 @@ def meta(model, region, run=None, kind="radar"):
         region=region, tall=tall, region_label=hr.REGIONS[name]["label"], tz=hr.REGIONS[name]["tz"],
         run=stamp, run_iso=run.strftime("%Y-%m-%dT%H:00:00Z"),
         latest_run=newest.strftime("%Y%m%d%H"), runs=recent_runs(model, region, have, kind=kind),
-        step=step(model, kind), minutes=mins,
+        step=step(model, kind), minutes=mins, usual=LOOPS[model]["to"],
         ready=[m for m in mins if os.path.basename(frame_path(model, run, m, region, kind)) in have],
         width=BASE_W, height=BASE_H, frame_w=FRAME_W, frame_h=FRAME_H,
         flow_scale=flow_scale(model, region),

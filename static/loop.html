@@ -38,7 +38,7 @@
   <div id="bar">
     <h1>Futurecast loop</h1>
     <div class="group"><label for="kind">Show</label>
-      <select id="kind"><option value="radar">Radar</option><option value="temp">Temperature</option><option value="gust">Wind gusts</option><option value="cloud">Cloud cover</option><option value="lake">Lake effect</option></select></div>
+      <select id="kind"><option value="radar">Radar</option><option value="temp">Temperature</option><option value="gust">Wind gusts</option><option value="cloud">Cloud cover</option><option value="snow">Snow accumulation</option><option value="lake">Lake effect</option></select></div>
     <div class="group"><label for="model">Model</label><select id="model"></select></div>
     <div class="group"><label for="region">Region</label><select id="region"></select></div>
     <div class="group" title="Which model run the loop plays. Times are Eastern. A dot marks a run whose frames are already drawn.">
@@ -92,14 +92,16 @@
   var META=null, baseImg=null, topImg=null, tex=[], flow=[], loaded=0, token=0;
   var head=0, playing=true, last=0, hold=0, recorder=null, wantVideo=false, savedNote="";
   var MODEL="hrrr", REGION="wny", RUN=null, KIND="radar";   // RUN null: the newest complete run
+  var peakGrid=[], peaks=null;                          // snow: each frame at quarter size, and where the final totals peak
   var cityVals=[];                                      // per frame, each city's number (temperature, gusts)
   try{ MODEL=localStorage.getItem("loopmodel")||MODEL; REGION=localStorage.getItem("region")||REGION; KIND=localStorage.getItem("loopkind")||KIND; }catch(e){}
-  if(["radar","temp","gust","cloud","lake"].indexOf(KIND)<0) KIND="radar";
+  if(["radar","temp","gust","cloud","snow","lake"].indexOf(KIND)<0) KIND="radar";
   var HELP={
     radar:"Simulated radar from the model, coloured by what is falling: green rain, pink wintry mix, blue snow. Between forecast times the weather is carried along its own motion, so bands travel. Space plays and pauses.",
     temp:"The model's temperature 2 m above the ground, with the number at each city. The freezing line is where blue turns green. Space plays and pauses.",
     gust:"The strongest wind gusts the model expects near the ground, with the number at each city. Calm air under about 15 mph is left clear. Space plays and pauses.",
     cloud:"The model's total cloud cover, drawn the way a satellite would see it: clear sky shows the ground, thin cloud is a grey veil, overcast is white. Hourly, since HRRR's 15-minute files carry no clouds. Space plays and pauses.",
+    snow:"The snow the model has put down since the run began, adding up hour by hour, with the total so far at each city and, ringed in yellow, at the heart of each band. Under a tenth of an inch is left clear. For the longest view pick an HRRR run marked 48 h. Space plays and pauses.",
     lake:"Where the Great Lakes could set off lake effect bands, scored 0 to 100 from the model's wind, the lake's warmth against the air at 850 mb, the hills downwind, and wind shear and capping aloft. Coloured by what it would fall as. It is potential, not the model's own snow, so it reads days out. Hourly. Space plays and pauses."
   };
   if(REGION==="conus"&&!localStorage.getItem("loopregion")) REGION="wny";
@@ -119,7 +121,7 @@
       "uniform sampler2D A, B, PAL, F; uniform float t; uniform vec2 fs; in vec2 uv; out vec4 o;",
       // one number a pixel (temperature, gusts): its scale, how opaque, and the
       // stretch at the bottom that fades out (c0 == c1: none)
-      "uniform int mode; uniform float lo, hi, alpha, c0, c1, shade; uniform vec2 off;",
+      "uniform int mode; uniform float lo, hi, alpha, c0, c1, shade, root; uniform vec2 off;",
       // typed pictures (radar, lake effect): first level, step between levels,
       // and the value a full channel stands for
       "uniform vec3 rp;",
@@ -132,7 +134,8 @@
       // blended in place: these fields change where they are as much as they move
       "    float s=mix(texture(A,uv).r, texture(B,uv).r, t);",
       "    vec3 c=texture(PAL, vec2((s*255.+.5)/256., .5)).rgb;",
-      "    float a=alpha*(c1>c0 ? smoothstep(c0,c1,lo+s*(hi-lo)) : 1.);",
+      // root: the frame holds the square root of the value (snow totals)
+      "    float a=alpha*(c1>c0 ? smoothstep(c0,c1,lo+(root>0. ? s*s : s)*(hi-lo)) : 1.);",
       // clouds: the same field, offset, as a soft shadow on the ground under them
       "    if(shade>0.){ float z=mix(texture(A,uv-off).r, texture(B,uv-off).r, t);",
       "      float sa=shade*smoothstep(c0,c1,lo+z*(hi-lo))*(1.-a); o=vec4(c*a, a+sa); return; }",
@@ -154,7 +157,7 @@
     var buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf);
     gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, -1,1, 1,1]),gl.STATIC_DRAW);
     var loc=gl.getAttribLocation(prog,"p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-    ["A","B","PAL","F","t","fs","mode","lo","hi","alpha","c0","c1","shade","off","rp"].forEach(function(n){ U[n]=gl.getUniformLocation(prog,n); });
+    ["A","B","PAL","F","t","fs","mode","lo","hi","alpha","c0","c1","shade","root","off","rp"].forEach(function(n){ U[n]=gl.getUniformLocation(prog,n); });
     gl.uniform1i(U.A,0); gl.uniform1i(U.B,1); gl.uniform1i(U.PAL,2); gl.uniform1i(U.F,3);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
     // "no motion", used until a pair's flow arrives (and for good if it never does)
@@ -184,7 +187,7 @@
   }
   function setScale(sc){
     var px=new Uint8Array(256*4);
-    for(var i=0;i<256;i++){ var c=scaleColor(sc.stops, sc.lo+i/255*(sc.hi-sc.lo)); px[i*4]=c[0]; px[i*4+1]=c[1]; px[i*4+2]=c[2]; px[i*4+3]=255; }
+    for(var i=0;i<256;i++){ var u=i/255, c=scaleColor(sc.stops, sc.lo+(sc.root?u*u:u)*(sc.hi-sc.lo)); px[i*4]=c[0]; px[i*4+1]=c[1]; px[i*4+2]=c[2]; px[i*4+3]=255; }
     palTex=gl.createTexture(); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D,palTex);
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,256,1,0,gl.RGBA,gl.UNSIGNED_BYTE,px);
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
@@ -199,7 +202,7 @@
     return sc.cities.map(function(c){
       var x=Math.min(img.width-1,Math.max(0,Math.round(c.x*img.width-.5))), y=Math.min(img.height-1,Math.max(0,Math.round(c.y*img.height-.5)));
       var p=(y*img.width+x)*4, v=META.typed?Math.max(d[p],d[p+1],d[p+2]):d[p];   // typed: the strongest group
-      return sc.lo+v/255*(sc.hi-sc.lo);
+      v/=255; return sc.lo+(sc.root&&!META.typed?v*v:v)*(sc.hi-sc.lo);
     });
   }
   function makeTex(img){
@@ -216,7 +219,7 @@
   function load(){
     var my=++token;
     stopRecording(true);
-    tex.concat(flow).forEach(function(t){ if(t) gl.deleteTexture(t); }); tex=[]; flow=[]; cityVals=[]; loaded=0; head=0; META=null; baseImg=topImg=null;
+    tex.concat(flow).forEach(function(t){ if(t) gl.deleteTexture(t); }); tex=[]; flow=[]; cityVals=[]; peakGrid=[]; peaks=null; loaded=0; head=0; META=null; baseImg=topImg=null;
     $("help").textContent=HELP[KIND]; $("kind").value=KIND;
     wantVideo=false; savedNote=""; $("rec").textContent="Save as video"; $("note").textContent="loading…"; draw();
     var RK=encodeURIComponent(regionKey());
@@ -252,6 +255,7 @@
           if(my!==token) return;
           tex[k]=makeTex(img); loaded++;
           if(KIND!=="radar") cityVals[k]=readCities(img);
+          if(KIND==="snow"){ peakGrid[k]=poolFrame(img); if(k===m.minutes.length-1){ peaks=findPeaks(peakGrid[k]); namePeaks(peaks, my); } }
           // asked for a video before the frames were in: start it now that they are
           if(loaded===m.minutes.length&&wantVideo){ wantVideo=false; startRecording(); }
         }).catch(function(){}).then(function(){
@@ -275,7 +279,8 @@
     var sel=$("runsel"); sel.innerHTML="";
     m.runs.forEach(function(r,i){
       var o=document.createElement("option"); o.value=r.run;
-      o.textContent=(r.ready>=r.of?"● ":"")+etRun(r.iso)+(i===0?"  newest":"");
+      // a run that goes further than the model's usual loop says how far
+      o.textContent=(r.ready>=r.of?"● ":"")+etRun(r.iso)+(r.hours*60>m.usual?"  "+r.hours+" h":"")+(i===0?"  newest":"");
       sel.appendChild(o);
     });
     if(!m.runs.some(function(r){ return r.run===m.run; })){
@@ -318,7 +323,7 @@
       if(!META.typed){
         gl.uniform1f(U.lo,sc.lo); gl.uniform1f(U.hi,sc.hi); gl.uniform1f(U.alpha,sc.alpha);
         gl.uniform1f(U.c0,sc.clear?sc.clear[0]:0); gl.uniform1f(U.c1,sc.clear?sc.clear[1]:0);
-        gl.uniform1f(U.shade,sc.shadow||0); gl.uniform2f(U.off,(TALL?6:9)/MW,(TALL?10:9)/MH);
+        gl.uniform1f(U.root,sc.root?1:0); gl.uniform1f(U.shade,sc.shadow||0); gl.uniform2f(U.off,(TALL?6:9)/MW,(TALL?10:9)/MH);
       }
       gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
       ctx.drawImage(glc,0,HEAD);
@@ -326,6 +331,7 @@
     if(topImg) ctx.drawImage(topImg,0,HEAD,MW,MH);
     if(!META) return;
     if(META.kind!=="radar"&&n>0) drawCityValues(Math.min(head,n-1));
+    if(META.kind==="snow"&&n>0) drawPeaks(Math.min(head,n-1));
 
     var c=clock(min), total=META.minutes.length-1, at=total?Math.min(head,total)/total:0;
     if(TALL){
@@ -405,6 +411,74 @@
     ctx.fillStyle="#fff"; ctx.fillText(c.time, x+p+wDay+p, y+h*0.535);
     ctx.font=small; ctx.fillStyle="#b9c8da"; ctx.fillText(c.zone, x+p+wDay+p+wTime+14*k, y+h*0.63);
   }
+  // ---- snow: the total at the heart of each band, not just at the cities ----
+  // A city's number is read at one point (Buffalo's is downtown), and a lake
+  // band's core is often a few miles off it. So each frame is kept at quarter
+  // size (the largest value in each 4 x 4 block), the places where the loop's
+  // last frame peaks are found once, and the running total there is shown.
+  var POOL=4;
+  function poolFrame(img){
+    probe.width=img.width; probe.height=img.height; pctx.drawImage(img,0,0);
+    var d=pctx.getImageData(0,0,img.width,img.height).data, w=Math.floor(img.width/POOL), h=Math.floor(img.height/POOL), g=new Uint8Array(w*h);
+    for(var y=0;y<h;y++) for(var x=0;x<w;x++){
+      var mx=0; for(var j=0;j<POOL;j++) for(var i=0;i<POOL;i++){ var v=d[((y*POOL+j)*img.width+x*POOL+i)*4]; if(v>mx) mx=v; }
+      g[y*w+x]=mx; }
+    return {w:w, h:h, g:g};
+  }
+  function snowAt(code){ var sc=META.scale, u=code/255; return sc.lo+(sc.root?u*u:u)*(sc.hi-sc.lo); }
+  function findPeaks(p){
+    var sc=META.scale, w=p.w, h=p.h, g=p.g, R=Math.round(w*(TALL?0.13:0.075)), out=[];
+    // keep clear of the frame's edge, and of the reel's bands
+    var x0=Math.round(w*0.04), x1=w-x0, y0=Math.round(h*(TALL?284/1920+0.03:0.06)), y1=h-y0;
+    for(var y=y0;y<y1;y++) for(var x=x0;x<x1;x++){
+      var v=g[y*w+x]; if(snowAt(v)<1) continue;                 // under an inch is no centre
+      var top=true;
+      for(var j=Math.max(0,y-R);top&&j<=Math.min(h-1,y+R);j++) for(var i=Math.max(0,x-R);i<=Math.min(w-1,x+R);i++){
+        var u=g[j*w+i]; if(u>v||(u===v&&(j<y||(j===y&&i<x)))){ top=false; break; } }
+      if(top) out.push({x:(x+.5)/w, y:(y+.5)/h, cx:x, cy:y, v:v});
+    }
+    out.sort(function(a,b){ return b.v-a.v; });
+    // a centre a city already speaks for (its number within 15% and close by) is left out
+    var last=cityVals[META.minutes.length-1]||[];
+    out=out.filter(function(pk){
+      return !(sc.cities||[]).some(function(c,i){
+        return Math.abs(c.x-pk.x)<0.035&&Math.abs(c.y-pk.y)<0.035*(TALL?0.6:1.9)&&last[i]>=0.85*snowAt(pk.v); });
+    });
+    return out.slice(0,TALL?4:6);
+  }
+  // the town each centre is in, asked of the server once the centres are known
+  function namePeaks(list, my){
+    if(!list.length) return;
+    fetch("/api/loop/places?region="+encodeURIComponent(regionKey())+"&at="+list.map(function(p){ return p.x.toFixed(4)+","+p.y.toFixed(4); }).join(";"))
+      .then(function(r){ return r.json(); }).then(function(j){
+        if(my!==token||!j.names) return;
+        list.forEach(function(p,i){ p.name=j.names[i]||""; });
+      }).catch(function(){});
+  }
+  function drawPeaks(pos){
+    if(!peaks) return;
+    var a=Math.floor(pos), b=Math.min(a+1,META.minutes.length-1), f=pos-a, ga=peakGrid[a], gb=peakGrid[b]||ga; if(!ga) return;
+    var size=TALL?40:31, sc=META.scale;
+    ctx.textAlign="center"; ctx.textBaseline="alphabetic"; ctx.lineJoin="round";
+    peaks.forEach(function(pk){
+      var i=pk.cy*ga.w+pk.cx, va=snowAt(ga.g[i]), v=va+(snowAt(gb.g[i])-va)*f; if(v<0.5) return;
+      var x=pk.x*MW, y=HEAD+pk.y*MH, r=TALL?9:7, txt=(v<10?v.toFixed(1):String(Math.round(v)))+'"';
+      // a city's own number sits just above its dot: where one is near, this goes below its ring
+      var crowded=(sc.cities||[]).some(function(c){ return Math.abs(c.x*MW-x)<size*2.6&&c.y*MH+HEAD-y<size*0.6&&c.y*MH+HEAD-y>-size*2.4; });
+      ctx.lineWidth=TALL?6:5; ctx.strokeStyle="rgba(15,23,35,.88)"; ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.stroke();
+      ctx.lineWidth=TALL?3:2.5; ctx.strokeStyle="#ffe27a"; ctx.beginPath(); ctx.arc(x,y,r,0,6.2832); ctx.stroke();
+      var ty=crowded?y+r+size*0.95:y-r-(TALL?9:7);
+      ctx.font='600 '+size+'px "Barlow Condensed", Barlow, sans-serif';
+      ctx.lineWidth=TALL?7:6; ctx.strokeStyle="rgba(15,23,35,.88)"; ctx.strokeText(txt,x,ty);
+      ctx.fillStyle="#ffe27a"; ctx.fillText(txt,x,ty);
+      if(pk.name){                          // the town, smaller, on the ring's other side (or under the total)
+        var ns=Math.round(size*0.62), ny=crowded?ty+ns*1.15:y+r+ns*1.05;
+        ctx.font='600 '+ns+'px Barlow, sans-serif';
+        ctx.lineWidth=TALL?6:5; ctx.strokeStyle="rgba(15,23,35,.88)"; ctx.strokeText(pk.name,x,ny);
+        ctx.fillStyle="#fff3c4"; ctx.fillText(pk.name,x,ny);
+      }
+    });
+  }
   // the number at each city, between the two frames either side of now
   function drawCityValues(pos){
     var sc=META.scale, a=Math.floor(pos), b=Math.min(a+1,META.minutes.length-1), f=pos-a;
@@ -414,7 +488,9 @@
     sc.cities.forEach(function(c,i){
       var v=va[i]+(vb[i]-va[i])*f;
       if((META.kind==="gust"||META.kind==="lake")&&v<sc.clear[0]) return;   // calm, or no score: nothing to say
-      var x=c.x*MW, y=HEAD+c.y*MH-(TALL?16:12), txt=String(Math.round(v))+(META.kind==="temp"?"°":"");
+      if(META.kind==="snow"&&v<0.1) return;                                 // no snow yet
+      // tenths while a total is small (sc.places), whole numbers once it is not
+      var x=c.x*MW, y=HEAD+c.y*MH-(TALL?16:12), txt=(sc.places&&v<10?v.toFixed(sc.places):String(Math.round(v)))+(META.kind==="temp"?"°":(META.kind==="snow"?'"':""));
       ctx.font='600 '+Math.round(c.major?big:big*0.82)+'px "Barlow Condensed", Barlow, sans-serif';
       ctx.lineWidth=TALL?7:6; ctx.strokeStyle="rgba(15,23,35,.88)"; ctx.strokeText(txt,x,y);
       ctx.fillStyle="#fff"; ctx.fillText(txt,x,y);
@@ -468,7 +544,9 @@
     var n=usable();
     if(META&&playing&&n>1){
       var end=n-1, sp=recorder?1:parseFloat($("speed").value);
-      var mps=(META.minutes[end]-META.minutes[0])/((SECONDS[MODEL]||15)*sp);   // minutes a second
+      // a long run's loop gets longer to play in, though not in full proportion
+      var span=META.minutes[META.minutes.length-1], secs=(SECONDS[MODEL]||15)*Math.pow(Math.max(1,span/(META.usual||span)),0.7);
+      var mps=(META.minutes[end]-META.minutes[0])/(secs*sp);   // minutes a second
       if(head>=end){                                      // rest on the last frame, then go round
         hold+=dt;
         if(recorder&&hold>0.8){ stopRecording(false); }

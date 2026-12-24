@@ -399,6 +399,12 @@ FIELDS = {
     # ---- surface weather ------------------------------------------------
     "t2m": dict(group="Surface weather", label="2 m temperature", unit="°F",
         product="sfc", search=":TMP:2 m above ground:", conv=K2F, cmap="turbo", vmin=-20, vmax=110),
+    # the forecast minus the ERA5 1990-2019 normal for that day and hour
+    # (t2m_normal); GFS only for now, since its ten days are where a warm or
+    # cold spell shows. North America only: the normals file stops there.
+    "t2m_anom": dict(group="Surface weather", label="2 m temperature vs normal", unit="°F",
+        models=("gfs",), product="sfc", search=":TMP:2 m above ground:", anom=True, conv=None,
+        cmap="RdBu_r", vmin=-30, vmax=30, rev="a1"),
     "dpt2m": dict(group="Surface weather", label="2 m dewpoint", unit="°F",
         product="sfc", search=":DPT:2 m above ground:", conv=K2F, cmap="BrBG", vmin=0, vmax=85),
     "rh2m": dict(group="Surface weather", label="2 m relative humidity", unit="%",
@@ -1328,6 +1334,8 @@ def _fetch(f, model, run_dt, fxx, region=None):
         return _lake_effect(model, run_dt, fxx)
     if f.get("arrival"):
         return _arrival(model, run_dt, fxx)
+    if f.get("anom"):
+        return _anomaly(f, model, run_dt, fxx)
     if f.get("accum"):
         return _accumulate(f, model, run_dt, fxx)
     url = _grib_url(model, f.get("product", "sfc"), run_dt, fxx)
@@ -1674,7 +1682,10 @@ REGIONS = {
     "conus":       dict(label="United States",    box=(-125.0, -66.5, 23.0, 50.0), tz="America/New_York"),
     "northeast":   dict(label="Northeast",        box=(-83.0, -66.5, 38.5, 48.0),  tz="America/New_York"),
     "newyork":     dict(label="New York State",   box=(-80.3, -71.4, 40.3, 45.3),  tz="America/New_York"),
-    "wny":         dict(label="Western New York", box=(-81.6, -75.4, 41.4, 44.5),  tz="America/New_York"),
+    # tall: the box the 9:16 loop fits instead. The full box across a phone's
+    # width ran from Georgian Bay to Pittsburgh and left Buffalo small.
+    "wny":         dict(label="Western New York", box=(-81.6, -75.4, 41.4, 44.5),  tz="America/New_York",
+                        tall=(-80.45, -77.35, 41.9, 43.9)),
     "greatlakes":  dict(label="Great Lakes",      box=(-93.5, -74.0, 40.0, 50.0),  tz="America/New_York"),
     "midatlantic": dict(label="Mid-Atlantic",     box=(-84.5, -72.0, 35.0, 42.5),  tz="America/New_York"),
     "southeast":   dict(label="Southeast",        box=(-92.5, -75.0, 24.0, 37.5),  tz="America/New_York"),
@@ -1774,6 +1785,8 @@ def region_catalog():
 
 
 def _fmt_value(v, f):
+    if f.get("anom"):
+        return "%+d" % round(v) if round(v) else "0"      # a departure: +12, -7
     if abs(v) >= 100:
         return "%d" % round(v)
     if abs(v) >= 10 or f["unit"] in ("°F", "°C", "dBZ", "%", "mph", "kt"):
@@ -2045,7 +2058,7 @@ TALL = float(TALL_W) / TALL_H
 # between them. The region is fitted into that clear middle, so nothing of it
 # hides under a band. Keep it in step with `bh` in static/loop.html.
 TALL_CLEAR = (TALL_H - 2 * 284.0) / TALL_H
-TALL_TAG = "_v4"           # in cache names of upright layers; bump when this frame changes
+TALL_TAG = "_v6"           # in cache names of upright layers; bump when this frame changes
 
 
 # how a region key may be framed, and what marks its cached layers (bump a mark
@@ -2089,6 +2102,8 @@ def frame(region):
     base, _ = region_parts(region)
     aspect = _framing(region)[1]
     w, e, s, n = REGIONS[base]["box"]
+    if region.partition("@")[2] == "tall":
+        w, e, s, n = REGIONS[base].get("tall", (w, e, s, n))
     pc = ccrs.PlateCarree()
     proj = ccrs.LambertConformal(
         central_longitude=(w + e) / 2, central_latitude=(s + n) / 2,
@@ -2117,6 +2132,84 @@ def frame(region):
         grow = (x1 - x0) / want - (y1 - y0)
         y0, y1 = y0 - grow / 2, y1 + grow / 2
     return proj, x0, x1, y0, y1
+
+
+_PLACES = []
+
+
+def place_near(lat, lon, within_km=30.0):
+    """
+    The name of the town nearest a spot, or None if there is none within
+    `within_km`. From places.npz (GeoNames, built by verify/build_places.py).
+    """
+    if not _PLACES:
+        z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "places.npz"))
+        _PLACES.append((z["name"], z["lat"], z["lon"]))
+    name, la, lo = _PLACES[0]
+    d = (la - lat) ** 2 + ((lo - lon) * math.cos(math.radians(lat))) ** 2
+    i = int(np.argmin(d))
+    return str(name[i]) if math.sqrt(float(d[i])) * 111.2 <= within_km else None
+
+
+_NORMALS = []
+
+
+def t2m_normal(when, lat, lon):
+    """
+    The normal 2 m temperature (K) at a UTC time for each lat, lon: the ERA5
+    1990-2019 mean for that day of the year and hour of the day, from
+    t2m_normals.npz (built by verify/build_normals.py: a yearly mean and three
+    harmonics for each of 00, 06, 12 and 18Z, a quarter degree apart, North
+    America only). NaN outside the file's box.
+    """
+    if not _NORMALS:
+        z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "t2m_normals.npz"))
+        _NORMALS.append((z["coef"].astype("float32") / 100.0, z["lat"], z["lon"], float(z["period"])))
+    coef, la, lo, period = _NORMALS[0]
+    doy = when.timetuple().tm_yday + (when.hour + when.minute / 60.0) / 24.0
+    t = 2 * math.pi * (doy - 1) / period
+    basis = [1.0]
+    for k in range(1, (coef.shape[0] - 1) // 2 + 1):
+        basis += [math.cos(k * t), math.sin(k * t)]
+    at = np.tensordot(np.array(basis, "float32"), coef, axes=(0, 0))      # (4 hours, lat, lon)
+    # between the two six-hourly normals either side of this hour
+    h = (when.hour + when.minute / 60.0) / 6.0
+    a, f = int(h) % 4, h - int(h)
+    grid = at[a] * (1 - f) + at[(a + 1) % 4] * f + 273.15
+    # bilinear onto the asked-for points; the file's rows run north to south
+    fi = (la[0] - np.asarray(lat, "float64")) / (la[0] - la[1])
+    fj = (np.asarray(lon, "float64") - lo[0]) / (lo[1] - lo[0])
+    ok = (fi >= 0) & (fi <= len(la) - 1) & (fj >= 0) & (fj <= len(lo) - 1)
+    i0 = np.clip(np.floor(fi), 0, len(la) - 2).astype(int)
+    j0 = np.clip(np.floor(fj), 0, len(lo) - 2).astype(int)
+    di, dj = np.clip(fi - i0, 0, 1), np.clip(fj - j0, 0, 1)
+    out = (grid[i0, j0] * (1 - di) * (1 - dj) + grid[i0, j0 + 1] * (1 - di) * dj
+           + grid[i0 + 1, j0] * di * (1 - dj) + grid[i0 + 1, j0 + 1] * di * dj)
+    return np.where(ok, out, np.nan).astype("float32")
+
+
+def _anomaly(f, model, run_dt, fxx):
+    """The 2 m temperature minus what is normal for that day and hour, in Fahrenheit degrees."""
+    arrs, lat, lon = _one(model, _grib_url(model, f.get("product", "sfc"), run_dt, fxx), f["search"])
+    return (arrs[0] - t2m_normal(run_dt + timedelta(hours=fxx), lat, lon)) * 1.8, lat, lon
+
+
+def map_lonlat(region, shape, fx, fy):
+    """
+    (lon, lat) of a spot on a static map's sheet, given as fractions of the
+    picture from its top left, or None where the sheet shows no map (the title
+    and the colour bar).
+    """
+    if region not in REGIONS or shape not in SHAPES:
+        raise ValueError("unknown region or shape")
+    sheet = SHAPES[shape]
+    left, bottom, wide, high = sheet["ax"]
+    mx, my = (fx - left) / wide, ((1.0 - fy) - bottom) / high
+    if not (0.0 <= mx <= 1.0 and 0.0 <= my <= 1.0):
+        return None
+    proj, x0, x1, y0, y1 = frame(region + sheet["key"])
+    lon, lat = ccrs.PlateCarree().transform_point(x0 + mx * (x1 - x0), y0 + my * (y1 - y0), proj)
+    return float(lon), float(lat)
 
 
 @_locked
@@ -2370,6 +2463,8 @@ def _draw_map(f, data, lat, lon, out_path, model, run_dt, fxx, region, shape="wi
         seen = seen % 100
     peak = ("Max in view: %s %s" % (_fmt_value(float(seen.max()), f), f["unit"])
             if seen.size and not plain and not arrival else "")
+    if f.get("anom"):
+        peak = "Normal: ERA5 1990-2019"
     until = run_dt + timedelta(hours=fxx)
     if dark:
         # Two bands of equal height, text from the left, the same space above

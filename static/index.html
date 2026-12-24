@@ -111,6 +111,15 @@
   #shareimgwrap{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
   #shareimg{display:block;max-width:100%;max-height:100%;border-radius:8px;background:#fff}
   #shareimg.wait{opacity:.55}
+  #shareimg{cursor:crosshair}
+  #sharepin{position:absolute;display:none;pointer-events:none;z-index:3}
+  #sharepin i{position:absolute;left:-7px;top:-7px;width:14px;height:14px;border-radius:50%;box-sizing:border-box;
+    border:2.5px solid #fff;background:#4ea3ff;box-shadow:0 1px 5px rgba(0,0,0,.55)}
+  #sharepin b{position:absolute;left:14px;top:-19px;white-space:nowrap;font-size:15px;font-weight:600;color:#fff;
+    background:rgba(15,23,35,.94);border:1px solid var(--line);border-radius:9px;padding:6px 10px;line-height:1.25;
+    pointer-events:auto;cursor:pointer}
+  #sharepin.flip b{left:auto;right:14px}
+  #sharepin b small{display:block;font-size:11.5px;font-weight:400;color:#9db0c7}
   #sharemsg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:12.5px;color:var(--ink);
     background:rgba(19,27,38,.92);border:1px solid var(--line);border-radius:20px;padding:6px 14px;display:none}
 
@@ -169,7 +178,7 @@
     <button id="sharecopy">Copy share link</button>
     <a class="btn" id="shareopen" href="#" target="_blank" rel="noopener">Open image</a>
   </div>
-  <div id="shareimgwrap"><img id="shareimg" alt="Static forecast map" /><div id="sharemsg">drawing the map…</div></div>
+  <div id="shareimgwrap"><img id="shareimg" alt="Static forecast map" /><div id="sharemsg">drawing the map…</div><div id="sharepin"><i></i><b title="Click to clear"></b></div></div>
 </div>
 
 <div id="status"></div>
@@ -631,7 +640,47 @@
     return "model="+MODEL+"&field="+encodeURIComponent(field)+"&run="+run+"&fxx="+fxx+"&region="+REGION+
            (SHAPE==="wide"?"":"&shape="+SHAPE);
   }
+  // ---- click the static map to read a point ----
+  // PIN is the spot as fractions of the picture, so it holds its place when
+  // the window is resized and reads again when the hour, field or run changes.
+  var PIN=null, pinTok=0;
+  function placePin(){
+    var pin=$("sharepin"), img=$("shareimg");
+    if(!PIN||!img.clientWidth){ pin.style.display="none"; return; }
+    pin.style.left=(img.offsetLeft+PIN.x*img.clientWidth)+"px";
+    pin.style.top=(img.offsetTop+PIN.y*img.clientHeight)+"px";
+    pin.classList.toggle("flip", PIN.x>0.7);
+    pin.style.display="block";
+  }
+  function readPin(){
+    if(!PIN) return;
+    var tok=++pinTok, box=$("sharepin").querySelector("b"), key=REGION+"|"+SHAPE;
+    if(PIN.key!==key){ clearPin(); return; }             // another frame: the spot means nothing there
+    if(!PIN.shown) box.textContent="reading…";
+    placePin();
+    fetch("/api/map/point?"+mapQuery()+"&x="+PIN.x.toFixed(4)+"&y="+PIN.y.toFixed(4))
+      .then(function(r){ return r.json(); }).then(function(j){
+        if(tok!==pinTok||!PIN) return;
+        if(j.off){ clearPin(); return; }
+        var v=j.error?"no reading":(j.text!=null?j.text:(typeof j.value==="number"?j.value+" "+j.unit:"no data here"));
+        box.textContent=v; PIN.shown=true;
+        if(j.lat!=null){ var sm=document.createElement("small");
+          sm.textContent=Math.abs(j.lat).toFixed(2)+"°"+(j.lat<0?"S":"N")+", "+Math.abs(j.lon).toFixed(2)+"°"+(j.lon<0?"W":"E");
+          box.appendChild(sm); }
+      }).catch(function(){ if(tok===pinTok&&PIN) box.textContent="no reading"; });
+  }
+  function clearPin(){ PIN=null; pinTok++; $("sharepin").style.display="none"; }
+  $("shareimg").addEventListener("click",function(e){
+    var r=this.getBoundingClientRect(); if(!r.width) return;
+    PIN={x:(e.clientX-r.left)/r.width, y:(e.clientY-r.top)/r.height, key:REGION+"|"+SHAPE, shown:false};
+    readPin();
+  });
+  $("sharepin").querySelector("b").addEventListener("click",clearPin);
+  window.addEventListener("resize",placePin);
+  $("shareimg").addEventListener("load",placePin);
+
   function drawShare(){
+    readPin();
     var q=mapQuery(), url="/api/map?"+q+"&rv="+CFG.render_rev, img=$("shareimg"), msg=$("sharemsg"), tok=++shareTok;
     shareBusy=true; status(null);
     // while playing, the last frame just stays up until the next is in

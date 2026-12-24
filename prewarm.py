@@ -79,13 +79,14 @@ WIDE = dict(
     loop_areas=["wny", "newyork", "northeast", "greatlakes", "conus",
                 "wny@tall", "newyork@tall", "northeast@tall", "greatlakes@tall"],
     # temperature, gust and cloud loops: one download a frame, not six
-    loop_kinds=["radar", "temp", "gust", "cloud", "lake"],
+    loop_kinds=["radar", "temp", "gust", "cloud", "snow", "lake"],
     plan={
         "hrrr":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=1, to=18, arrive=[18], lake=1,
                       long=dict(at=[24, 30, 36, 42, 48], every=1, arrive=[36, 48], lake=3)),
         "rrfs":  dict(totals=["apcp_tot", "asnow"],  at=[6, 12, 18], loops=MOVING, every=3, to=18, arrive=[18], lake=3,
                       long=dict(at=[24, 36, 48, 60, 72, 84], every=3, arrive=[36, 60, 84], lake=3)),
-        "gfs":   dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=384, arrive=[72, 120], lake=6),
+        "gfs":   dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL + ["t2m_anom"], every=6, to=384,
+                      arrive=[72, 120], lake=6),
         "ecmwf": dict(totals=["apcp_tot", "snow10"], at=LONG, loops=MOVING_GLOBAL, every=6, to=240, arrive=[72, 120], lake=6),
         # RAP has no land mask, so no lake effect score; it runs every hour, so
         # every third hour is enough. The HRDPS runs four times a day: all of it.
@@ -152,9 +153,17 @@ def groups(want=LEAN):
             # or the HRDPS's files, which carry no score
             areas = LOOP_AREAS if kind != "lake" else \
                 [r for r in LOOP_AREAS if hr.region_parts(r)[0] in LAKE_AREAS] if p["lake"] else []
-            for m in loop.minutes(model, kind) if areas else ():
+            for m in loop.minutes(model, kind, lrun) if areas else ():
                 todo = [r for r in areas if not os.path.exists(loop.frame_path(model, lrun, m, r, kind))]
                 yield model, lrun, "loop" if kind == "radar" else "loop:" + kind, m, todo
+            # the newest run that goes the long way: its loop past the ordinary end
+            far = hr.long_run(model, lrun) if loop.LOOPS[model].get("long") else None
+            if far is not None and far != lrun and areas:
+                for m in loop.minutes(model, kind, far):
+                    if m <= loop.LOOPS[model]["to"]:
+                        continue
+                    todo = [r for r in areas if not os.path.exists(loop.frame_path(model, far, m, r, kind))]
+                    yield model, far, "loop" if kind == "radar" else "loop:" + kind, m, todo
 
 
 def draw(group):
