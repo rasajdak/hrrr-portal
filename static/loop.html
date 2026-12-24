@@ -427,24 +427,40 @@
   }
   function snowAt(code){ var sc=META.scale, u=code/255; return sc.lo+(sc.root?u*u:u)*(sc.hi-sc.lo); }
   function findPeaks(p){
-    var sc=META.scale, w=p.w, h=p.h, g=p.g, R=Math.round(w*(TALL?0.13:0.075)), out=[];
+    // A centre is a local high that stands apart: far enough from a higher
+    // one already kept for two labels to fit, and, if it is in that one's
+    // neighbourhood, with a real dip in the snow between the two (a second
+    // band beside the first is its own centre; a bump on one ridge is not).
+    var sc=META.scale, w=p.w, h=p.h, g=p.g, r=Math.max(2,Math.round(w*0.02)), near=w*(TALL?0.30:0.16), apart=w*(TALL?0.11:0.055), cand=[], out=[];
     // keep clear of the frame's edge, and of the reel's bands
     var x0=Math.round(w*0.04), x1=w-x0, y0=Math.round(h*(TALL?284/1920+0.03:0.06)), y1=h-y0;
     for(var y=y0;y<y1;y++) for(var x=x0;x<x1;x++){
       var v=g[y*w+x]; if(snowAt(v)<1) continue;                 // under an inch is no centre
       var top=true;
-      for(var j=Math.max(0,y-R);top&&j<=Math.min(h-1,y+R);j++) for(var i=Math.max(0,x-R);i<=Math.min(w-1,x+R);i++){
+      for(var j=Math.max(0,y-r);top&&j<=Math.min(h-1,y+r);j++) for(var i=Math.max(0,x-r);i<=Math.min(w-1,x+r);i++){
         var u=g[j*w+i]; if(u>v||(u===v&&(j<y||(j===y&&i<x)))){ top=false; break; } }
-      if(top) out.push({x:(x+.5)/w, y:(y+.5)/h, cx:x, cy:y, v:v});
+      if(top) cand.push({x:(x+.5)/w, y:(y+.5)/h, cx:x, cy:y, v:v});
     }
-    out.sort(function(a,b){ return b.v-a.v; });
+    cand.sort(function(a,b){ return b.v-a.v; });
+    function dip(a,b){                                          // the least snow on the straight line between two cells
+      var n=Math.max(Math.abs(a.cx-b.cx),Math.abs(a.cy-b.cy)), lo=255;
+      for(var k=0;k<=n;k++){ var u=g[Math.round(a.cy+(b.cy-a.cy)*k/n)*w+Math.round(a.cx+(b.cx-a.cx)*k/n)]; if(u<lo) lo=u; }
+      return snowAt(lo);
+    }
+    cand.forEach(function(c){
+      var own=out.every(function(q){
+        var d=Math.hypot(c.cx-q.cx,c.cy-q.cy);
+        return d>=apart&&(d>=near||dip(c,q)<=0.8*snowAt(c.v));
+      });
+      if(own) out.push(c);
+    });
     // a centre a city already speaks for (its number within 15% and close by) is left out
     var last=cityVals[META.minutes.length-1]||[];
     out=out.filter(function(pk){
       return !(sc.cities||[]).some(function(c,i){
         return Math.abs(c.x-pk.x)<0.035&&Math.abs(c.y-pk.y)<0.035*(TALL?0.6:1.9)&&last[i]>=0.85*snowAt(pk.v); });
     });
-    return out.slice(0,TALL?4:6);
+    return out.slice(0,TALL?5:7);
   }
   // the town each centre is in, asked of the server once the centres are known
   function namePeaks(list, my){
