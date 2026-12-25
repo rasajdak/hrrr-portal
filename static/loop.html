@@ -52,7 +52,7 @@
       <select id="shape"><option value="wide">Landscape 16:9</option><option value="tall">Vertical 9:16 (reels)</option></select></div>
     <div class="group"><label for="speed">Speed</label>
       <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select></div>
-    <div class="group" title="Small marks on the map, to see where the weather is against them. Press to switch each on or off. A video you save while one is on will show it.">
+    <div class="group" title="Small marks on the map, to see where the weather is against them. Press to switch each on or off. They are left out of a saved video.">
       <label>Places</label>
       <button id="pl_mercy" class="place">Mercy Hospital</button>
       <button id="pl_home" class="place">Home</button>
@@ -367,7 +367,7 @@
     if(!META) return;
     if(META.kind!=="radar"&&n>0) drawCityValues(Math.min(head,n-1));
     if(META.kind==="snow"&&n>0) drawPeaks(Math.min(head,n-1));
-    if(META&&SPOTS.length) drawSpots();
+    if(META&&SPOTS.length&&!recorder) drawSpots();     // personal marks: never in a saved video
 
     var c=clock(min), total=META.minutes.length-1, at=total?Math.min(head,total)/total:0;
     if(TALL){
