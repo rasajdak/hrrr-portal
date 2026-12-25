@@ -112,6 +112,8 @@
   #shareimg{display:block;max-width:100%;max-height:100%;border-radius:8px;background:#fff}
   #shareimg.wait{opacity:.55}
   #shareimg{cursor:crosshair}
+  .mark{position:absolute;display:none;pointer-events:none;z-index:2;width:18px;height:18px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
+  button.place.on{border-color:#4ea3ff;color:#fff;background:#1d3a5c}
   #sharepin{position:absolute;display:none;pointer-events:none;z-index:3}
   #sharepin i{position:absolute;left:-7px;top:-7px;width:14px;height:14px;border-radius:50%;box-sizing:border-box;
     border:2.5px solid #fff;background:#4ea3ff;box-shadow:0 1px 5px rgba(0,0,0,.55)}
@@ -171,10 +173,10 @@
         <option value="wide">Landscape</option><option value="square">Square 1:1</option><option value="tall">Vertical 9:16</option>
       </select></div>
     <label class="check" title="Step and play through only the hours that are already drawn. A dot marks a field, region or hour that is ready."><input type="checkbox" id="readyonly" checked /> Ready maps only <span id="readycount"></span></label>
-    <div class="group" title="Read the map at one of these. Home is kept in this browser only; shift-click it to change where it is.">
-      <label>Read at</label>
-      <button id="pl_mercy">Mercy Hospital</button>
-      <button id="pl_home">Home</button>
+    <div class="group" title="Small marks laid over the map, to see where the weather is against them. Press to switch each on or off. They are not part of a saved or downloaded map.">
+      <label>Places</label>
+      <button id="pl_mercy" class="place">Mercy Hospital</button>
+      <button id="pl_home" class="place">Home</button>
     </div>
     <span class="sp"></span>
     <button id="sharesave" title="Keep this map on the server at a link that never expires">Save to server</button>
@@ -183,7 +185,7 @@
     <button id="sharecopy">Copy share link</button>
     <a class="btn" id="shareopen" href="#" target="_blank" rel="noopener">Open image</a>
   </div>
-  <div id="shareimgwrap"><img id="shareimg" alt="Static forecast map" /><div id="sharemsg">drawing the map…</div><div id="sharepin"><i></i><b title="Click to clear"></b></div></div>
+  <div id="shareimgwrap"><img id="shareimg" alt="Static forecast map" /><div id="sharemsg">drawing the map…</div><div id="sharepin"><i></i><b title="Click to clear"></b></div><div id="mk_mercy" class="mark"></div><div id="mk_home" class="mark"></div></div>
 </div>
 
 <div id="status"></div>
@@ -648,7 +650,7 @@
   // ---- click the static map to read a point ----
   // PIN is the spot as fractions of the picture, so it holds its place when
   // the window is resized and reads again when the hour, field or run changes.
-  var PIN=null, pinTok=0;
+  var PIN=null, pinTok=0, placeKey="";
   function placePin(){
     var pin=$("sharepin"), img=$("shareimg");
     if(!PIN||!img.clientWidth){ pin.style.display="none"; return; }
@@ -668,47 +670,53 @@
         if(tok!==pinTok||!PIN) return;
         if(j.off){ clearPin(); return; }
         var v=j.error?"no reading":(j.text!=null?j.text:(typeof j.value==="number"?j.value+" "+j.unit:"no data here"));
-        box.textContent=(PIN.name?PIN.name+": ":"")+v; PIN.shown=true;
+        box.textContent=v; PIN.shown=true;
         if(j.lat!=null){ var sm=document.createElement("small");
           sm.textContent=Math.abs(j.lat).toFixed(2)+"°"+(j.lat<0?"S":"N")+", "+Math.abs(j.lon).toFixed(2)+"°"+(j.lon<0?"W":"E");
           box.appendChild(sm); }
       }).catch(function(){ if(tok===pinTok&&PIN) box.textContent="no reading"; });
   }
-  // ---- my places: Mercy Hospital, and a home this browser alone remembers ----
-  // Both are off until switched on, and which are on is remembered here only.
-  // Home's coordinates are typed in once and kept in this browser (localStorage):
-  // they are not in the page, and are posted (not put in an address) when a map
-  // needs to know where they fall.
-  var MYPLACES=[{key:"mercy", name:"Mercy Hospital", lat:42.8480, lon:-78.8132}, {key:"home", name:"Home"}];
-  function homeLL(){
-    try{ var v=(localStorage.getItem("home_ll")||"").split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
-      return (isFinite(a)&&isFinite(b))?[a,b]:null; }catch(e){ return null; }
-  }
-  function askHome(){
-    var cur=homeLL(), s=prompt("Home's latitude, longitude (right-click the spot in Google Maps to copy it). Kept in this browser only. Leave empty to forget it.", cur?cur.join(", "):"");
-    if(s===null) return !!cur;
-    var v=s.split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
-    try{
-      if(!s.trim()){ localStorage.removeItem("home_ll"); return false; }
-      if(!(Math.abs(a)<=90&&Math.abs(b)<=180)){ alert("That did not read as latitude, longitude, like 42.90, -78.85"); return !!cur; }
-      localStorage.setItem("home_ll", a+","+b); return true;
-    }catch(e){ return false; }
-  }
+  // ---- my places: small marks to see where the weather is against them ----
+  // A house and a hospital cross, no names or numbers, each switched on and
+  // off by its button (remembered in this browser). Home is set to the nearest
+  // hundredth of a degree, about half a mile: this page and its code are
+  // public, and on these maps that is under two pixels.
+  var MYPLACES=[{key:"mercy", name:"Mercy Hospital", lat:42.8480, lon:-78.8132}, {key:"home", name:"Home", lat:42.95, lon:-78.84}];
   function placeOn(key){ try{ return localStorage.getItem("place_"+key)==="1"; }catch(e){ return false; } }
   function setPlaceOn(key,on){ try{ localStorage.setItem("place_"+key, on?"1":"0"); }catch(e){} }
-  function placeLL(p){ return p.key==="home"?homeLL():[p.lat,p.lon]; }
-  MYPLACES.forEach(function(p){
-    $("pl_"+p.key).addEventListener("click",function(e){
-      if(p.key==="home"&&(e.shiftKey||!homeLL())){ if(!askHome()) return; }
-      var ll=placeLL(p), key=REGION+"|"+SHAPE; if(!ll) return;
-      fetch("/api/map/spot?region="+REGION+(SHAPE==="wide"?"":"&shape="+SHAPE),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({at:[ll]})})
-        .then(function(r){ return r.json(); }).then(function(j){
-          if(key!==REGION+"|"+SHAPE) return;
-          if(!j.spots||!j.spots[0]){ status(p.name+" is not on this map"); return; }
-          PIN={x:j.spots[0].x, y:j.spots[0].y, key:key, shown:false, name:p.name}; readPin();
-        }).catch(function(){});
+  function placeLL(p){ return [p.lat,p.lon]; }
+  // On a static map they are laid over the picture, not drawn into it: a map
+  // that is saved, shared or downloaded never carries them.
+  var MARKS={mercy:'<svg viewBox="0 0 22 22" width="18" height="18"><circle cx="11" cy="11" r="9.6" fill="#fff" stroke="#0f1723" stroke-width="1.8"/><path d="M8.6 4.8h4.8v3.8h3.8v4.8h-3.8v3.8H8.6v-3.8H4.8V8.6h3.8z" fill="#d81e2c"/></svg>',
+             home:'<svg viewBox="0 0 22 22" width="18" height="18"><path d="M11 2.6 1.8 10.4h2.4v8.4h13.6v-8.4h2.4z" fill="#fff" stroke="#0f1723" stroke-width="1.8" stroke-linejoin="round"/><rect x="9" y="12.6" width="4" height="6.2" fill="#0f1723"/></svg>'};
+  var placeXY={}, placeTok=0;                           // where each mark falls on the map now showing
+  function showPlaces(){
+    var img=$("shareimg");
+    MYPLACES.forEach(function(p){
+      var el=$("mk_"+p.key), xy=placeXY[p.key];
+      $("pl_"+p.key).classList.toggle("on", placeOn(p.key));
+      if(!placeOn(p.key)||!xy||!img.clientWidth){ el.style.display="none"; return; }
+      el.style.left=(img.offsetLeft+xy.x*img.clientWidth-9)+"px"; el.style.top=(img.offsetTop+xy.y*img.clientHeight-9)+"px";
+      el.style.display="block";
     });
+  }
+  function loadPlaces(){
+    var tok=++placeTok, want=MYPLACES.filter(function(p){ return placeOn(p.key); });
+    placeXY={}; showPlaces();
+    if(!want.length) return;
+    fetch("/api/map/spot?region="+REGION+(SHAPE==="wide"?"":"&shape="+SHAPE),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({at:want.map(placeLL)})})
+      .then(function(r){ return r.json(); }).then(function(j){
+        if(tok!==placeTok||!j.spots) return;
+        want.forEach(function(p,i){ if(j.spots[i]) placeXY[p.key]=j.spots[i]; });
+        showPlaces();
+      }).catch(function(){});
+  }
+  MYPLACES.forEach(function(p){
+    $("mk_"+p.key).innerHTML=MARKS[p.key];
+    $("pl_"+p.key).addEventListener("click",function(){ setPlaceOn(p.key,!placeOn(p.key)); loadPlaces(); });
   });
+  window.addEventListener("resize",showPlaces);
+  $("shareimg").addEventListener("load",showPlaces);
   function clearPin(){ PIN=null; pinTok++; $("sharepin").style.display="none"; }
   $("shareimg").addEventListener("click",function(e){
     var r=this.getBoundingClientRect(); if(!r.width) return;
@@ -721,6 +729,7 @@
 
   function drawShare(){
     readPin();
+    if(placeTok===0||placeKey!==REGION+"|"+SHAPE){ placeKey=REGION+"|"+SHAPE; loadPlaces(); }
     var q=mapQuery(), url="/api/map?"+q+"&rv="+CFG.render_rev, img=$("shareimg"), msg=$("sharemsg"), tok=++shareTok;
     shareBusy=true; status(null);
     // while playing, the last frame just stays up until the next is in
