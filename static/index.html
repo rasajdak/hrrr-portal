@@ -171,6 +171,11 @@
         <option value="wide">Landscape</option><option value="square">Square 1:1</option><option value="tall">Vertical 9:16</option>
       </select></div>
     <label class="check" title="Step and play through only the hours that are already drawn. A dot marks a field, region or hour that is ready."><input type="checkbox" id="readyonly" checked /> Ready maps only <span id="readycount"></span></label>
+    <div class="group" title="Read the map at one of these. Home is kept in this browser only; shift-click it to change where it is.">
+      <label>Read at</label>
+      <button id="pl_mercy">Mercy Hospital</button>
+      <button id="pl_home">Home</button>
+    </div>
     <span class="sp"></span>
     <button id="sharesave" title="Keep this map on the server at a link that never expires">Save to server</button>
     <a class="btn" href="/saved">Saved maps</a>
@@ -663,12 +668,47 @@
         if(tok!==pinTok||!PIN) return;
         if(j.off){ clearPin(); return; }
         var v=j.error?"no reading":(j.text!=null?j.text:(typeof j.value==="number"?j.value+" "+j.unit:"no data here"));
-        box.textContent=v; PIN.shown=true;
+        box.textContent=(PIN.name?PIN.name+": ":"")+v; PIN.shown=true;
         if(j.lat!=null){ var sm=document.createElement("small");
           sm.textContent=Math.abs(j.lat).toFixed(2)+"°"+(j.lat<0?"S":"N")+", "+Math.abs(j.lon).toFixed(2)+"°"+(j.lon<0?"W":"E");
           box.appendChild(sm); }
       }).catch(function(){ if(tok===pinTok&&PIN) box.textContent="no reading"; });
   }
+  // ---- my places: Mercy Hospital, and a home this browser alone remembers ----
+  // Both are off until switched on, and which are on is remembered here only.
+  // Home's coordinates are typed in once and kept in this browser (localStorage):
+  // they are not in the page, and are posted (not put in an address) when a map
+  // needs to know where they fall.
+  var MYPLACES=[{key:"mercy", name:"Mercy Hospital", lat:42.8480, lon:-78.8132}, {key:"home", name:"Home"}];
+  function homeLL(){
+    try{ var v=(localStorage.getItem("home_ll")||"").split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
+      return (isFinite(a)&&isFinite(b))?[a,b]:null; }catch(e){ return null; }
+  }
+  function askHome(){
+    var cur=homeLL(), s=prompt("Home's latitude, longitude (right-click the spot in Google Maps to copy it). Kept in this browser only. Leave empty to forget it.", cur?cur.join(", "):"");
+    if(s===null) return !!cur;
+    var v=s.split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
+    try{
+      if(!s.trim()){ localStorage.removeItem("home_ll"); return false; }
+      if(!(Math.abs(a)<=90&&Math.abs(b)<=180)){ alert("That did not read as latitude, longitude, like 42.90, -78.85"); return !!cur; }
+      localStorage.setItem("home_ll", a+","+b); return true;
+    }catch(e){ return false; }
+  }
+  function placeOn(key){ try{ return localStorage.getItem("place_"+key)==="1"; }catch(e){ return false; } }
+  function setPlaceOn(key,on){ try{ localStorage.setItem("place_"+key, on?"1":"0"); }catch(e){} }
+  function placeLL(p){ return p.key==="home"?homeLL():[p.lat,p.lon]; }
+  MYPLACES.forEach(function(p){
+    $("pl_"+p.key).addEventListener("click",function(e){
+      if(p.key==="home"&&(e.shiftKey||!homeLL())){ if(!askHome()) return; }
+      var ll=placeLL(p), key=REGION+"|"+SHAPE; if(!ll) return;
+      fetch("/api/map/spot?region="+REGION+(SHAPE==="wide"?"":"&shape="+SHAPE),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({at:[ll]})})
+        .then(function(r){ return r.json(); }).then(function(j){
+          if(key!==REGION+"|"+SHAPE) return;
+          if(!j.spots||!j.spots[0]){ status(p.name+" is not on this map"); return; }
+          PIN={x:j.spots[0].x, y:j.spots[0].y, key:key, shown:false, name:p.name}; readPin();
+        }).catch(function(){});
+    });
+  });
   function clearPin(){ PIN=null; pinTok++; $("sharepin").style.display="none"; }
   $("shareimg").addEventListener("click",function(e){
     var r=this.getBoundingClientRect(); if(!r.width) return;

@@ -685,6 +685,19 @@ def recent_runs(model, region, have, count=None, kind="radar"):
 
 
 @hr._locked
+def spots(region, where):
+    """Where each (lat, lon) falls in a region's frame, as fractions across and down, or None if outside it."""
+    import cartopy.crs as ccrs
+    proj, x0, x1, y0, y1 = hr.frame(region)
+    out = []
+    for lat, lon in where:
+        x, y = proj.transform_point(lon, lat, ccrs.PlateCarree())
+        fx, fy = (x - x0) / (x1 - x0), (y1 - y) / (y1 - y0)
+        out.append(dict(x=float(fx), y=float(fy)) if 0 <= fx <= 1 and 0 <= fy <= 1 else None)
+    return out
+
+
+@hr._locked
 def places(region, spots):
     """The town at each (x, y) spot of a region's frame (fractions across and down), or None."""
     import cartopy.crs as ccrs
@@ -765,7 +778,7 @@ def meta(model, region, run=None, kind="radar"):
         step=step(model, kind), minutes=mins, usual=LOOPS[model]["to"],
         ready=[m for m in mins if os.path.basename(frame_path(model, run, m, region, kind)) in have],
         width=BASE_W, height=BASE_H, frame_w=FRAME_W, frame_h=FRAME_H,
-        flow_scale=flow_scale(model, region),
+        flow_scale=flow_scale(model, region), cities=cities(region),
         models=[dict(key=k, label=v["label"]) for k, v in LOOPS.items()],
         regions=hr.region_catalog(),
         colors=(typed or {}).get("colors", hr.RP_COLORS), levels=(typed or {}).get("levels", hr.RP_LEVELS),

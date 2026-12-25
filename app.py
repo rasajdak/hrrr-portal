@@ -332,6 +332,42 @@ def loop_places():
         return jsonify(error=str(e)), 400
 
 
+def _latlons():
+    """[(lat, lon)] from a posted {"at": [[lat, lon], ...]}. Posted, not in the address, so a home's
+    coordinates stay out of the access log."""
+    body = request.get_json(silent=True) or {}
+    pts = [(float(a), float(b)) for a, b in (body.get("at") or [])][:8]
+    if any(not (-90 <= a <= 90 and -180 <= b <= 180) for a, b in pts):
+        raise ValueError("at is [[lat, lon], ...]")
+    return pts
+
+
+@app.route("/api/loop/spots", methods=["POST"])
+def loop_spots():
+    """Where places fall in a loop frame (fractions across and down; null if outside it)."""
+    try:
+        region = request.args.get("region", "wny")
+        hr.region_parts(region)
+        return jsonify(spots=loop.spots(region, _latlons()))
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e)), 400
+
+
+@app.route("/api/map/spot", methods=["POST"])
+def static_map_spot():
+    """Where places fall on a static map's sheet (fractions of the picture; null if off the map)."""
+    try:
+        region = request.args.get("region", "conus")
+        shape = _shape()
+        out = []
+        for lat, lon in _latlons():
+            xy = hr.map_xy(region, shape, lat, lon)
+            out.append(dict(x=xy[0], y=xy[1]) if xy else None)
+        return jsonify(spots=out)
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e)), 400
+
+
 @app.route("/api/loop/base")
 def loop_base():
     try:

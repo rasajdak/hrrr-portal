@@ -2197,6 +2197,23 @@ def _anomaly(f, model, run_dt, fxx):
     return (data - normal) * 1.8, lat, lon
 
 
+def map_xy(region, shape, lat, lon):
+    """
+    Where a place falls on a static map's sheet, as fractions of the picture
+    from its top left (the reverse of map_lonlat), or None if it is off the map.
+    """
+    if region not in REGIONS or shape not in SHAPES:
+        raise ValueError("unknown region or shape")
+    sheet = SHAPES[shape]
+    left, bottom, wide, high = sheet["ax"]
+    proj, x0, x1, y0, y1 = frame(region + sheet["key"])
+    x, y = proj.transform_point(lon, lat, ccrs.PlateCarree())
+    mx, my = (x - x0) / (x1 - x0), (y - y0) / (y1 - y0)
+    if not (0.0 <= mx <= 1.0 and 0.0 <= my <= 1.0):
+        return None
+    return float(left + mx * wide), float(1.0 - (bottom + my * high))
+
+
 def map_lonlat(region, shape, fx, fy):
     """
     (lon, lat) of a spot on a static map's sheet, given as fractions of the

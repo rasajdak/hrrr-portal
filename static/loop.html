@@ -31,6 +31,7 @@
   #scrub{flex:1;accent-color:var(--accent)}
   #note{font-size:13px;color:var(--muted);min-width:210px;text-align:right;font-variant-numeric:tabular-nums}
   #help{font-size:12.5px;color:var(--muted);margin-top:8px;line-height:1.45}
+  button.place.on{border-color:#4ea3ff;color:#fff;background:#1d3a5c}
 </style>
 </head>
 <body>
@@ -51,6 +52,11 @@
       <select id="shape"><option value="wide">Landscape 16:9</option><option value="tall">Vertical 9:16 (reels)</option></select></div>
     <div class="group"><label for="speed">Speed</label>
       <select id="speed"><option value="0.5">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select></div>
+    <div class="group" title="Mark these on the map, with the number there. Off unless you switch them on, in this browser only. A video you save while one is on will show it.">
+      <label>Places</label>
+      <button id="pl_mercy" class="place">Mercy Hospital</button>
+      <button id="pl_home" class="place" title="Your home, kept in this browser only. Shift-click to change where it is.">Home</button>
+    </div>
     <span class="sp"></span>
     <button id="rec" title="Records the whole loop, start to finish, and downloads it as a video. Nothing else to press.">Save as video</button>
     <a class="btn" href="/">Static maps</a>
@@ -92,6 +98,41 @@
   var META=null, baseImg=null, topImg=null, tex=[], flow=[], loaded=0, token=0;
   var head=0, playing=true, last=0, hold=0, recorder=null, wantVideo=false, savedNote="";
   var MODEL="hrrr", REGION="wny", RUN=null, KIND="radar";   // RUN null: the newest complete run
+  // ---- my places: Mercy Hospital, and a home this browser alone remembers ----
+  // Both are off until switched on, and which are on is remembered here only.
+  // Home's coordinates are typed in once and kept in this browser (localStorage):
+  // they are not in the page, and are posted (not put in an address) when a map
+  // needs to know where they fall.
+  var MYPLACES=[{key:"mercy", name:"Mercy Hospital", lat:42.8480, lon:-78.8132}, {key:"home", name:"Home"}];
+  function homeLL(){
+    try{ var v=(localStorage.getItem("home_ll")||"").split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
+      return (isFinite(a)&&isFinite(b))?[a,b]:null; }catch(e){ return null; }
+  }
+  function askHome(){
+    var cur=homeLL(), s=prompt("Home's latitude, longitude (right-click the spot in Google Maps to copy it). Kept in this browser only. Leave empty to forget it.", cur?cur.join(", "):"");
+    if(s===null) return !!cur;
+    var v=s.split(","), a=parseFloat(v[0]), b=parseFloat(v[1]);
+    try{
+      if(!s.trim()){ localStorage.removeItem("home_ll"); return false; }
+      if(!(Math.abs(a)<=90&&Math.abs(b)<=180)){ alert("That did not read as latitude, longitude, like 42.90, -78.85"); return !!cur; }
+      localStorage.setItem("home_ll", a+","+b); return true;
+    }catch(e){ return false; }
+  }
+  function placeOn(key){ try{ return localStorage.getItem("place_"+key)==="1"; }catch(e){ return false; } }
+  function setPlaceOn(key,on){ try{ localStorage.setItem("place_"+key, on?"1":"0"); }catch(e){} }
+  function placeLL(p){ return p.key==="home"?homeLL():[p.lat,p.lon]; }
+  var SPOTS=[], spotVals=[];                            // the places switched on that fall in this frame; per frame, the number at each
+  function loadSpots(RK, my){
+    var want=MYPLACES.filter(function(p){ return placeOn(p.key)&&placeLL(p); });
+    SPOTS=[];
+    if(!want.length) return Promise.resolve();
+    return fetch("/api/loop/spots?region="+RK,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({at:want.map(placeLL)})})
+      .then(function(r){ return r.json(); }).then(function(j){
+        if(my!==token||!j.spots) return;
+        SPOTS=want.map(function(p,i){ return j.spots[i]?{name:p.name, key:p.key, x:j.spots[i].x, y:j.spots[i].y}:null; }).filter(Boolean);
+      }).catch(function(){});
+  }
+  function showPlaceButtons(){ MYPLACES.forEach(function(p){ $("pl_"+p.key).classList.toggle("on", placeOn(p.key)&&!!placeLL(p)); }); }
   var hoodVals=[];                                      // snow: per frame, the total in each Buffalo neighborhood
   var peakGrid=[], peaks=null;                          // snow: each frame at quarter size, and where the final totals peak
   var cityVals=[];                                      // per frame, each city's number (temperature, gusts)
@@ -198,7 +239,7 @@
   // each city's number in a frame, read off the frame's own pixels
   var probe=document.createElement("canvas"), pctx=probe.getContext("2d",{willReadFrequently:true});
   function readCities(img, k){
-    var sc=META.scale; if(!sc.cities) return null;
+    var sc=META.scale; if(!sc.cities&&!SPOTS.length) return null;
     probe.width=img.width; probe.height=img.height; pctx.drawImage(img,0,0);
     var d=pctx.getImageData(0,0,img.width,img.height).data;
     function at(c){
@@ -206,6 +247,8 @@
       var p=(y*img.width+x)*4, v=META.typed?Math.max(d[p],d[p+1],d[p+2]):d[p];   // typed: the strongest group
       v/=255; return sc.lo+(sc.root&&!META.typed?v*v:v)*(sc.hi-sc.lo);
     }
+    spotVals[k]=SPOTS.map(at);
+    if(!sc.cities) return null;
     return sc.cities.map(function(c){
       // snow: a city that comes with its neighborhoods reads as the most any of them has
       if(META.kind==="snow"&&c.hoods){ hoodVals[k]=c.hoods.map(at); return Math.max.apply(null,hoodVals[k]); }
@@ -226,11 +269,12 @@
   function load(){
     var my=++token;
     stopRecording(true);
-    tex.concat(flow).forEach(function(t){ if(t) gl.deleteTexture(t); }); tex=[]; flow=[]; cityVals=[]; hoodVals=[]; peakGrid=[]; peaks=null; loaded=0; head=0; META=null; baseImg=topImg=null;
+    tex.concat(flow).forEach(function(t){ if(t) gl.deleteTexture(t); }); tex=[]; flow=[]; cityVals=[]; spotVals=[]; hoodVals=[]; peakGrid=[]; peaks=null; loaded=0; head=0; META=null; baseImg=topImg=null;
     $("help").textContent=HELP[KIND]; $("kind").value=KIND;
     wantVideo=false; savedNote=""; $("rec").textContent="Save as video"; $("note").textContent="loading…"; draw();
     var RK=encodeURIComponent(regionKey());
-    fetch("/api/loop?model="+MODEL+"&region="+RK+"&kind="+KIND+(RUN?"&run="+RUN:"")).then(function(r){ return r.json(); }).then(function(m){
+    loadSpots(RK, my).then(function(){
+      return fetch("/api/loop?model="+MODEL+"&region="+RK+"&kind="+KIND+(RUN?"&run="+RUN:"")); }).then(function(r){ return r.json(); }).then(function(m){
       if(my!==token) return;
       if(m.error) throw new Error(m.error);
       META=m; tex=new Array(m.minutes.length).fill(null); flow=new Array(m.minutes.length).fill(null);
@@ -339,6 +383,7 @@
     if(!META) return;
     if(META.kind!=="radar"&&n>0) drawCityValues(Math.min(head,n-1));
     if(META.kind==="snow"&&n>0) drawPeaks(Math.min(head,n-1));
+    if(META&&SPOTS.length) drawSpots(n>0?Math.min(head,n-1):0);
 
     var c=clock(min), total=META.minutes.length-1, at=total?Math.min(head,total)/total:0;
     if(TALL){
@@ -502,6 +547,41 @@
       }
     });
   }
+  // how a number reads on the map, by what is showing
+  function mapNumber(v){
+    var sc=META.scale;
+    return (sc.signed&&Math.round(v)>0?"+":"")+(sc.places&&v<10?v.toFixed(sc.places):String(Math.round(v)))+
+      (META.kind==="temp"?"°":(META.kind==="snow"?'"':""));
+  }
+  // my places: a white diamond, the name under it and (where the picture is one number) the number over it
+  function drawSpots(pos){
+    var a=Math.floor(pos), b=Math.min(a+1,META.minutes.length-1), f=pos-a, va=spotVals[a], vb=spotVals[b]||va;
+    var size=TALL?38:30, r=TALL?10:8;
+    ctx.textAlign="center"; ctx.textBaseline="alphabetic"; ctx.lineJoin="round";
+    SPOTS.forEach(function(s,i){
+      var x=s.x*MW, y=HEAD+s.y*MH;
+      ctx.beginPath(); ctx.moveTo(x,y-r); ctx.lineTo(x+r,y); ctx.lineTo(x,y+r); ctx.lineTo(x-r,y); ctx.closePath();
+      ctx.lineWidth=TALL?5:4; ctx.strokeStyle="rgba(15,23,35,.9)"; ctx.stroke(); ctx.fillStyle="#fff"; ctx.fill();
+      var ns=Math.round(size*0.62), sc=META.scale;
+      var v=(META.typed||META.kind==="cloud"||!va)?null:va[i]+(vb[i]-va[i])*f;     // radar, lake score, clouds: the mark says where
+      if(v!==null&&((META.kind==="gust"&&v<sc.clear[0])||(META.kind==="snow"&&v<0.1))) v=null;   // calm, or no snow yet
+      // beside a city's own dot (Mercy is three miles from downtown Buffalo) the
+      // name and number go on one line under that city's label, not on top of it
+      var crowded=(sc.cities||META.cities||[]).some(function(c){ return Math.abs(c.x*MW-x)<120&&Math.abs(c.y*MH+HEAD-y)<75; });
+      ctx.strokeStyle="rgba(15,23,35,.88)";
+      if(crowded){
+        var line=s.name+(v===null?"":"  "+mapNumber(v)), ly=y+r+ns*2.35;
+        ctx.textAlign="left"; ctx.font='600 '+Math.round(ns*1.12)+'px Barlow, sans-serif'; ctx.lineWidth=TALL?6:5;
+        ctx.strokeText(line,x-r,ly); ctx.fillStyle="#fff"; ctx.fillText(line,x-r,ly); ctx.textAlign="center";
+        return;
+      }
+      ctx.font='600 '+ns+'px Barlow, sans-serif'; ctx.lineWidth=TALL?6:5;
+      ctx.strokeText(s.name,x,y+r+ns*1.05); ctx.fillStyle="#fff"; ctx.fillText(s.name,x,y+r+ns*1.05);
+      if(v===null) return;
+      ctx.font='600 '+size+'px "Barlow Condensed", Barlow, sans-serif';
+      ctx.lineWidth=TALL?7:6; ctx.strokeText(mapNumber(v),x,y-r-(TALL?8:6)); ctx.fillStyle="#fff"; ctx.fillText(mapNumber(v),x,y-r-(TALL?8:6));
+    });
+  }
   // the number at each city, between the two frames either side of now
   function drawCityValues(pos){
     var sc=META.scale, a=Math.floor(pos), b=Math.min(a+1,META.minutes.length-1), f=pos-a;
@@ -642,6 +722,14 @@
   $("kind").addEventListener("change",function(e){ KIND=e.target.value; try{ localStorage.setItem("loopkind",KIND); }catch(x){} load(); });
   $("model").addEventListener("change",function(e){ MODEL=e.target.value; RUN=null; try{ localStorage.setItem("loopmodel",MODEL); }catch(x){} load(); });
   $("region").addEventListener("change",function(e){ REGION=e.target.value; try{ localStorage.setItem("loopregion",REGION); }catch(x){} load(); });
+  MYPLACES.forEach(function(p){
+    $("pl_"+p.key).addEventListener("click",function(e){
+      var on=!placeOn(p.key);
+      if(p.key==="home"&&(e.shiftKey||(on&&!homeLL()))){ on=askHome(); }
+      setPlaceOn(p.key,on); showPlaceButtons(); load();
+    });
+  });
+  showPlaceButtons();
   $("shape").addEventListener("change",function(e){ TALL=e.target.value==="tall"; try{ localStorage.setItem("loopshape",TALL?"tall":"wide"); }catch(x){} setShape(); load(); });
   document.addEventListener("keydown",function(e){
     if(e.target.tagName==="SELECT"||e.target.tagName==="INPUT") return;
